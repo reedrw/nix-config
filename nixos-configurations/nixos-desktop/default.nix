@@ -1,4 +1,4 @@
-{ ezModules, pkgs, ... }:
+{ ezModules, ... }:
 {
   imports = [
     ezModules.custom
@@ -6,6 +6,4 @@
     ezModules.myUsers
     ./configuration.nix
   ];
-
-  home-manager.extraSpecialArgs = { inherit pkgs; };
 }
