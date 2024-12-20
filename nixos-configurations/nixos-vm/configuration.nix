@@ -10,8 +10,6 @@
   networking.hostName = "nixos-vm";
   users.users.reed.password = "password";
 
-  services.mullvad-vpn.enable = false;
-
   time.timeZone = "America/New_York";
 
   system.stateVersion = "22.11";
