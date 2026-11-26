@@ -20,17 +20,20 @@ in
       "scrcpy-audio.service"
       "adbfs-mount.service"
     ];
-    path = with pkgs; [ android-tools gawk ];
+    path = with pkgs; [ android-tools gawk coreutils ];
     serviceConfig = {
       Type = "oneshot";
       User = "adb";
       RuntimeDirectory = "adb-tcpip";
       RuntimeDirectoryPreserve = "yes";
-      # Stop any services still running over the previous TCP session and
-      # drop the stale TCP transport before USB-bound services start.
-      ExecStartPre = "+${pkgs.writeShellScript "adb-tcpip-prepare-pre" ''
-        if ${recentlyRanTcpip}; then exit 0; fi
+      # Runs only after a successful `adb tcpip` switch: stop services bound
+      # to the previous transport and restart them over TCP. Deliberately NOT
+      # an ExecStartPre — a pre-stop here would cancel the start jobs udev
+      # just queued for these units in the same transaction, deadlocking
+      # plug-in whenever prepare fails (e.g. device has no route).
+      ExecStartPost = "+${pkgs.writeShellScript "adb-tcpip-activate" ''
         systemctl stop scrcpy-audio.service adbfs-mount.service
+        systemctl start --no-block scrcpy-audio.service adbfs-mount.service
       ''}";
       ExecStart = pkgs.writeShellScript "adb-tcpip-prepare" ''
         set -eu
@@ -39,12 +42,18 @@ in
           exit 0
         fi
         adb disconnect || true
-        adb wait-for-usb-device
+        if ! timeout 30 adb wait-for-usb-device; then
+          echo "no USB device appeared within 30s" >&2
+          exit 1
+        fi
         ip=$(adb -d shell "ip route get 1.1.1.1 2>/dev/null" \
           | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}' \
           | tr -d '\r\n')
         if [ -z "$ip" ]; then
-          echo "could not determine device IP (no Wi-Fi/cellular?)" >&2
+          # No service stops here: the udev-wanted start jobs for
+          # scrcpy-audio/adbfs-mount proceed once we exit, starting them
+          # over plain USB.
+          echo "could not determine device IP (no Wi-Fi/cellular?); staying on USB" >&2
           exit 1
         fi
         echo "$ip" > /run/adb-tcpip/ip
