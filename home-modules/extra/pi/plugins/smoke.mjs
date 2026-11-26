@@ -41,9 +41,9 @@ import {
 	endTurnTokens,
 	turnOutputTokens,
 	formatTokens,
-	installToolExpandWalk,
 	armToolExpandGesture,
 	noteToolExpandGesture,
+	observeToolExpand,
 	installTightSelfRows,
 	handleActionUrl,
 	linkWrap,
@@ -282,21 +282,20 @@ for (const id of ["c1", "c2", "c3"]) {
 }
 if (tree.branchScope(2000).contentOpen) throw new Error("ctrl+o collapse must close thinking");
 
-// ctrl+o via pi's setExpanded (the lib observes the prototype patch)
-installToolExpandWalk();
-// The walk is armed by the real `app.tools.expand` keypress only: pi 0.85 also
-// calls setExpanded from a per-row MOUSE handler (0.85's createResultRegion
-// MouseRegion), and unarmed those clicks walked the WHOLE tree — one click
-// expanded every batch and thought, and the invalidations made it lag.
+// ctrl+o: the tree follows pi's documented `ctx.ui.getToolsExpanded()`. The
+// input listener runs BEFORE pi's editor action, so the lib reads the flag
+// once at listener time and once on the next tick — only a DIFFERENCE is a
+// gesture. No ToolExecutionComponent prototype patch is installed here.
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+let piExpanded = false;
 let pressCtrlO = () => {};
 {
 	const proto = ToolExecutionComponent.prototype;
 	const fake = { expanded: false, updateDisplay() {} };
-	// unarmed: a click/stream sync must not walk, in either direction
+	// A mouse click on a row (pi's per-row MouseRegion) flips only that row:
+	// the tree must never move without a keypress.
 	proto.setExpanded.call(fake, true);
-	if (groupMode("c1").headerOpen) throw new Error("unarmed setExpanded must not walk the tree");
-	proto.setExpanded.call(fake, false);
-	if (groupMode("c1").headerOpen) throw new Error("unarmed setExpanded(false) must not walk either");
+	if (groupMode("c1").headerOpen) throw new Error("a row setExpanded must never walk the tree");
 	// the real listener wiring: a fake ctx captures the handler it registers
 	let keyHandler;
 	armToolExpandGesture({
@@ -306,24 +305,71 @@ let pressCtrlO = () => {};
 				keyHandler = handler;
 				return () => {};
 			},
+			getToolsExpanded: () => piExpanded,
 		},
 	});
 	if (typeof keyHandler !== "function") throw new Error("armToolExpandGesture must register a terminal input listener");
+	if (Object.getOwnPropertySymbols(proto).includes(Symbol.for("pi-custom-ui/tool-expand-walk"))) {
+		throw new Error("a pi with getToolsExpanded must not patch ToolExecutionComponent");
+	}
 	// `app.tools.expand` is pi's binding, which a bare node process does not
-	// have — drive the arm step the listener calls (its key matching is the
-	// same pattern as the fold's ctrl+t listener, exercised in the real TUI)
-	pressCtrlO = () => noteToolExpandGesture();
+	// have — drive the step the listener calls (its key matching is the same
+	// pattern as the fold's ctrl+t listener, exercised in the real TUI)
+	pressCtrlO = () => observeToolExpand(() => piExpanded);
+	// A press pi did not act on leaves the flag unchanged and the tree alone
+	// (this is the vanished-batch guard: an unchanged flag must not collapse a
+	// running batch).
+	walkTree(true);
 	pressCtrlO();
-	proto.setExpanded.call(fake, true);
+	await tick();
+	if (!groupMode("c1").headerOpen) throw new Error("an unchanged flag must not walk the tree");
+	walkTree(false);
+	// Real order: the listener runs first (reads the OLD flag), then pi's
+	// editor action flips it, then the deferred read sees the change. The walk
+	// must not apply at listener time.
+	pressCtrlO();
+	if (groupMode("c1").headerOpen) throw new Error("the walk must be deferred to the next tick");
+	piExpanded = true;
+	await tick();
 	if (!groupMode("c1").headerOpen) throw new Error("ctrl+o must walk the tree open");
 	pressCtrlO();
-	proto.setExpanded.call(fake, false);
+	piExpanded = false;
+	await tick();
 	if (groupMode("c1").headerOpen) throw new Error("ctrl+o must walk the tree closed");
-	// the gate disarms itself after the input tick — a stuck arm would put
-	// mouse clicks back in charge of the global walk
-	await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+// Legacy path: a pi without `getToolsExpanded` keeps the per-row observer,
+// armed by the same keypress. Feature detection picks it at arm time.
+{
+	const proto = ToolExecutionComponent.prototype;
+	const fake = { expanded: false, updateDisplay() {} };
 	proto.setExpanded.call(fake, true);
-	if (groupMode("c1").headerOpen) throw new Error("the expand gesture must disarm after one tick");
+	if (groupMode("c1").headerOpen) throw new Error("unarmed setExpanded must not walk the tree");
+	let legacyKeyHandler;
+	armToolExpandGesture({
+		mode: "tui",
+		ui: {
+			onTerminalInput: (handler) => {
+				legacyKeyHandler = handler;
+				return () => {};
+			},
+		},
+	});
+	if (typeof legacyKeyHandler !== "function") throw new Error("legacy arm must register a terminal input listener");
+	if (!Object.getOwnPropertySymbols(proto).includes(Symbol.for("pi-custom-ui/tool-expand-walk"))) {
+		throw new Error("a pi without getToolsExpanded must install the legacy observer");
+	}
+	noteToolExpandGesture();
+	proto.setExpanded.call(fake, true);
+	if (!groupMode("c1").headerOpen) throw new Error("legacy ctrl+o must walk the tree open");
+	noteToolExpandGesture();
+	proto.setExpanded.call(fake, false);
+	if (groupMode("c1").headerOpen) throw new Error("legacy ctrl+o must walk the tree closed");
+	// the arm disarms after the input tick — a stuck arm would let row clicks
+	// walk the whole tree again
+	await tick();
+	proto.setExpanded.call(fake, true);
+	if (groupMode("c1").headerOpen) throw new Error("the legacy expand gesture must disarm after one tick");
 }
 resetToolGroups();
 
@@ -341,6 +387,11 @@ installTightSelfRows();
 		selfRenderContainer: { render: () => ["glance row"] },
 		imageComponents,
 		imageSpacers: [],
+		// Pi-Bolt's ToolExecutionComponent implements renderShared() and inherits
+		// Container.render(), which delegates to it. Mirror the framing blank that
+		// joins a self shell so the strip under test is actually exercised;
+		// older pi leaves this unused.
+		renderShared: () => (imageComponents.length ? ["", "glance row", "IMG"] : ["", "glance row"]),
 	});
 	let out = proto.render.call(selfRow(), 80);
 	if (out[0] !== "glance row" || out.length !== 1) {
@@ -358,6 +409,9 @@ installTightSelfRows();
 			hasRendererDefinition: () => true,
 			getRenderShell: () => "default",
 			children: [],
+			// Pi-Bolt's Container.render() delegates to renderShared(); a plain
+			// fake needs it, older Container.render ignores it.
+			renderShared: () => [],
 		},
 		80,
 	);
@@ -379,27 +433,24 @@ installTightSelfRows();
 	}
 }
 
-// pi syncs its (default false) flag onto EVERY new tool component mid-stream —
-// those unchanged-flag syncs must NOT close a running batch (the vanished-
-// batch bug: children disappeared under a live header after tool #2).
+// A ctrl+o that leaves pi's flag unchanged must NOT close a running batch —
+// the vanished-batch bug, re-expressed for the getToolsExpanded path.
 resetToolGroups();
 trackGroupToolCall("z1"); trackGroupToolCall("z2");
+piExpanded = false;
 {
-	const proto = ToolExecutionComponent.prototype;
-	const fake = { expanded: false, updateDisplay() {} };
-	// unchanged-flag syncs must not close a running batch — even while the
-	// gesture flag is armed (pi syncs the flag onto every new component)
 	pressCtrlO();
-	proto.setExpanded.call(fake, false);
-	proto.setExpanded.call(fake, false);
-	if (!groupMode("z1").headerOpen) throw new Error("unchanged-flag sync must not close the running batch");
-	if (!groupMode("z2").outputOpen) throw new Error("unchanged-flag sync must not collapse children");
+	await tick();
+	if (!groupMode("z1").headerOpen) throw new Error("unchanged flag must not close the running batch");
+	if (!groupMode("z2").outputOpen) throw new Error("unchanged flag must not collapse children");
 	pressCtrlO();
-	proto.setExpanded.call(fake, true);
-	if (!groupMode("z1").headerOpen || !groupMode("z1").outputOpen) throw new Error("ctrl+o expand must walk the tree open");
+	piExpanded = true;
+	await tick();
+	if (!groupMode("z1").headerOpen || !groupMode("z1").outputOpen) throw new Error("ctrl+o expand must walk both open");
 	pressCtrlO();
-	proto.setExpanded.call(fake, false);
-	if (groupMode("z1").headerOpen || groupMode("z1").outputOpen) throw new Error("ctrl+o collapse must walk the tree closed");
+	piExpanded = false;
+	await tick();
+	if (groupMode("z1").headerOpen || groupMode("z1").outputOpen) throw new Error("ctrl+o collapse must walk both closed");
 }
 resetToolGroups();
 
@@ -1889,7 +1940,10 @@ const readErrorRaw = readTextResult(
 	.render(100)
 	.join("\n");
 if (/\x1b\[38;2;/.test(readErrorRaw)) throw new Error("read errors must not be syntax-highlighted");
-// The cap note is appended after highlighting and stays muted.
+// The cap note is appended after highlighting and stays muted. Check the note
+// itself, not the line's carried SGR prefix: pi 1.6's highlighter colors plain
+// code text, so a continuation line re-opens the previous line's foreground
+// (`set → 39`), which the tree wrapper emits before the note's own color.
 const readCappedRaw = readTextResult(
 	{ content: [{ type: "text", text: "const a = 1;\nconst b = 2;\nconst c = 3;" }] },
 	{ expanded: true, isPartial: false, language: "typescript" },
@@ -1899,7 +1953,8 @@ const readCappedRaw = readTextResult(
 	.render(100)
 	.join("\n");
 const readCappedNote = readCappedRaw.split("\n").find((line) => line.includes("more lines"));
-if (!readCappedNote || !readCappedNote.includes("[muted]") || readCappedNote.includes("38;2;")) {
+const readCappedNoteText = readCappedNote?.slice(readCappedNote.indexOf("[muted]"));
+if (!readCappedNote || readCappedNoteText === undefined || readCappedNoteText.includes("38;2;")) {
 	throw new Error(`read cap note must stay muted: ${JSON.stringify(readCappedNote)}`);
 }
 console.log("OK-READ-HIGHLIGHT");

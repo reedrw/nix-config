@@ -2535,24 +2535,27 @@ export function walkTree(expand: boolean): void {
 	}
 }
 
-// pi drives ctrl+o through ToolExecutionComponent#setExpanded for every tool
-// row in one pass; the tree walk runs once per gesture, not per row.
-// pi's global ctrl+o flag is synced to EVERY tool row with its CURRENT value —
-// including `false` (the default) on each new component mid-stream — so a
-// per-row sync must not be mistaken for a gesture: walking on those would
-// sticky-close a running batch the moment its second tool's component was
-// created (children vanished under a live header). Only a CHANGE of the flag
-// counts, and only while the gesture is armed.
+// ctrl+o is a GESTURE, not a state: the tree must follow the keypress, and
+// must not move when something else changes pi's tool-output flag (a row
+// click, a new component adopting the current flag mid-stream, a programmatic
+// setter). Two ways to see the gesture, in order of preference:
 //
-// 0.85 also calls setExpanded from a MOUSE handler: pi wraps every tool
-// result component in a MouseRegion that toggles that ONE row
-// (createResultRegion). Observed the same way, a single click on any row cell
-// that carries no link walked the WHOLE tree — one click expanded every batch
-// and every thought branch, and the walk's invalidations made the transcript
-// lag. So the walk is armed by the actual `app.tools.expand`
-// keypress only: the input listener below runs before the editor's action
-// (TUI input listeners precede focused-component input), arms a one-tick flag,
-// and pi's per-row setExpanded burst lands inside that tick.
+//   1. read pi's documented global flag across the keypress (below);
+//   2. observe the per-row `setExpanded` pass that pi's action performs.
+//
+// Path 2 is why this is delicate: pi syncs the flag onto EVERY row with its
+// CURRENT value — including `false` on each new component mid-stream — so a
+// per-row sync must not count as a gesture (walking on those sticky-closed a
+// running batch the moment its second tool's component was created). pi 0.85
+// also calls setExpanded from a MOUSE handler (the per-row result MouseRegion
+// built by createResultRegion), so an unarmed observer turned one click into a
+// whole-tree walk. Path 1 has neither problem: it reads one flag once.
+//
+// Path 1 details: `ctx.ui.getToolsExpanded()` is read on the tick AFTER the
+// keypress (the listener runs before pi's editor action, which flips the flag
+// and walks pi's own rows). It is a declared member of ExtensionUIContext
+// (types.d.ts) since 0.51.2; the typeof check below only keeps the fallback
+// honest if a future pi drops it.
 //
 // The flag and the listener handle live on globalThis: the prototype patch is
 // one-shot per process, so after /reload the INSTALLED closure is the previous
@@ -2575,8 +2578,9 @@ function walkFromCtrlO(expand: boolean): void {
 
 const TOOL_EXPAND_PATCHED = Symbol.for("pi-custom-ui/tool-expand-walk");
 
-// Prototype patch: observe pi's global expand flag. Safe to call before any
-// session exists (the walk itself is gated on the keypress arm below).
+// Legacy observer (pi without `ctx.ui.getToolsExpanded`): watch pi sync its
+// global expand flag onto every row. Safe to call before any session exists
+// (the walk itself is gated on the keypress arm below).
 export function installToolExpandWalk(): void {
 	const prototype = ToolExecutionComponent.prototype as unknown as Record<PropertyKey, unknown>;
 	if (typeof prototype.setExpanded !== "function" || prototype[TOOL_EXPAND_PATCHED]) return;
@@ -2602,6 +2606,25 @@ export function noteToolExpandGesture(): void {
 	}, 0);
 }
 
+function expandReader(ui: ExtensionContext["ui"]): (() => boolean) | undefined {
+	return typeof ui.getToolsExpanded === "function" ? () => ui.getToolsExpanded() : undefined;
+}
+
+// Follow pi's flag after an `app.tools.expand` keypress. Reads it once at
+// listener time and once on the next tick: the DIFFERENCE is the gesture. A
+// press pi did not act on (consumed elsewhere) leaves the pair equal and the
+// tree alone — the old unchanged-sync guard, without observing any component.
+// Exported so tests can drive the gesture without pi's keybinding registry
+// (smoke runs outside pi, where `app.tools.expand` never matches).
+export function observeToolExpand(readExpanded: () => boolean): void {
+	const before = readExpanded();
+	setTimeout(() => {
+		const after = readExpanded();
+		if (after === before) return;
+		walkTree(after);
+	}, 0);
+}
+
 // Register the keypress listener per session_start (like the fold's ctrl+t
 // listener), never stacking: a session switch — or a /reload, which
 // re-instantiates this module — must not leave a dead ctx's listener behind.
@@ -2609,9 +2632,14 @@ export function armToolExpandGesture(ctx: ExtensionContext): void {
 	if (ctx.mode !== "tui") return;
 	const gt = globalThis as Record<string, unknown>;
 	(gt[EXPAND_LISTENER_KEY] as (() => void) | undefined)?.();
+	const readExpanded = expandReader(ctx.ui);
+	// Only an older pi needs the per-row observer; on current pi the prototype
+	// is never touched.
+	if (readExpanded === undefined) installToolExpandWalk();
 	gt[EXPAND_LISTENER_KEY] = ctx.ui.onTerminalInput((data) => {
 		if (!getKeybindings().matches(data, "app.tools.expand")) return undefined;
-		noteToolExpandGesture();
+		if (readExpanded === undefined) noteToolExpandGesture();
+		else observeToolExpand(readExpanded);
 		// Never consume: pi's editor owns the key.
 		return undefined;
 	});
