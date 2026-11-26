@@ -454,7 +454,9 @@ class RenderedThinkingSection implements Component {
     if (this.preparedWidth === width) return;
     // Content renders narrower than the row when a tree prefix will be
     // prepended — otherwise Markdown wraps long and the prefix overflows.
-    this.fullLines = this.content.render(width - this.context.prefixWidth);
+    // pi 1.6 returns a cached `readonly string[]` from render(); copy it
+    // before keeping it (and before wrapping it with tree prefixes).
+    this.fullLines = [...this.content.render(width - this.context.prefixWidth)];
     this.preparedWidth = width;
   }
 

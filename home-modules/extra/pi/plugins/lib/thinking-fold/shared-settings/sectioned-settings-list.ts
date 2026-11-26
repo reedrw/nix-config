@@ -51,7 +51,9 @@ export class SectionedSettingsList implements Component {
   }
 
   render(width: number): string[] {
-    if (this.submenuComponent) return this.submenuComponent.render(width);
+    // pi 1.6 components return a cached `readonly string[]`; this method
+    // returns a mutable array, so copy before returning.
+    if (this.submenuComponent) return [...this.submenuComponent.render(width)];
     if (this.rows.length === 0) {
       return [this.theme.hint("  No settings available"), "", this.renderHint(width)];
     }

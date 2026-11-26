@@ -79,7 +79,6 @@ import {
 	glanceLine,
 	groupMode,
 	grep,
-	installToolExpandWalk,
 	installTightSelfRows,
 	outputCap,
 	batchHeaderAnimated,
@@ -1405,10 +1404,6 @@ export default function customUi(pi: ExtensionAPI) {
 	// switches are tracked.
 	let bashUi: { theme?: Theme } | undefined;
 	installCompactBashCommands(() => bashUi?.theme);
-
-	// ctrl+o walks the whole tree via the lib (expand/collapse every node),
-	// replacing the fork's global-flag observer.
-	installToolExpandWalk();
 
 	// Drop pi's framing blank above self-shell tool rows (replaces the
 	// postFixup sed the pkgs/alias.nix override used to carry) — collapsed
