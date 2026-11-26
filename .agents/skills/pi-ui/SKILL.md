@@ -126,8 +126,17 @@ follow, both of which fail quietly otherwise:
   fallback renderer (raw truncated output). A TDZ/ReferenceError in a renderer
   looks like "glances disappeared". Debug by running a real session JSONL through
   `scanToolGroupsFromHistory` + renderers with a mock theme and count throws.
+- **pi 1.6: `render()` returns `readonly string[]`**, and `Container` returns
+  its cached array until children change. Copy before keeping or mutating what
+  a component returned (`[...comp.render(width)]`); the two sites that must
+  are `RenderedThinkingSection.prepare` (keeps Markdown's array as
+  `fullLines`) and `SectionedSettingsList.render` (passes a submenu's array
+  through). 1.6 also colors plain code text with the theme foreground (1.5
+  left it unstyled), so a tree continuation line re-opens a `set fg → 39`
+  prefix before its own color — assert on the text segment, not the whole
+  line, when checking that something is "not highlighted".
 - **Hook `buildContent` AND resolve clones, not just `updateContent`** (thinking-fold): the pi
-  bundled in Pi-Bolt 1.2.1 compacts the settled transcript — `compact()` drops
+  bundled in Pi-Bolt 1.3.1 (a fork of upstream v1.6.0) compacts the settled transcript — `compact()` drops
   a row's children and caches its rendered lines, and `scheduleTranscriptCompaction`
   REPLACES every settled row with `compactedCopy()` → `freshCopy`, a copy with
   NO fold state that INHERITS `lastMessage` — the fold's marker-bearing display
@@ -139,9 +148,12 @@ follow, both of which fail quietly otherwise:
   correct "Thought for Xs" label over the raw `⟪thinking-fold:<ts>:<run>⟫`
   body (the "why is my reasoning a placeholder" bug; only visible when the
   row is expanded — collapsed sections hide the body, which blinds naive
-  marker checks). The patch now hooks `buildContent` too, feature-detected
-  (that pi reports 1.5.2, but npm's published 1.5.2 dist predates compaction
-  and its `.d.ts` declares neither `buildContent` nor `compact`), and every
+  marker checks). The patch now hooks `buildContent` too, feature-detected:
+  this machinery is **Pi-Bolt-only**. npm's published dist has no
+  `buildContent`, `compactedCopy`, `compact` or `scheduleTranscriptCompaction`
+  at all (checked for 1.5.2 and 1.6.0), so no `.d.ts` declares them and the
+  hooks are dead code on an upstream pi. Verify them against the real Pi-Bolt
+  binary, not the npm tree (see the version-skew note under Typecheck). Every
   entry resolves incoming messages through a WeakMap of clone → source
   message, with the same resolution as defense in depth at the top of
   `rebuild`. THREE traps, each of which produced a false "fixed":
@@ -404,15 +416,21 @@ follow, both of which fail quietly otherwise:
   chain — clicks flip exactly one node's flag (`pi-action://node/batch/<i>`,
   `node/tool/<id>`, `node/thought/<ts>` OSC 8 links,
   fullscreen only), and
-  ctrl+o walks every node via `walkTree`. That walk is **armed only by the
-  real `app.tools.expand` keypress** (`armToolExpandGesture` registers a
-  non-consuming `onTerminalInput` listener per session_start; the arm lasts
-  one tick, and the flag change is still deduped because pi syncs its global
-  flag onto every row). Two constraints make this mandatory: pi 0.85's
+  ctrl+o walks every node via `walkTree`, and that walk is a **gesture, not a
+  state** (`armToolExpandGesture` registers a non-consuming `onTerminalInput`
+  listener per session_start). Preferred path: read pi's documented
+  `ctx.ui.getToolsExpanded()` once at listener time and once on the next tick
+  (`observeToolExpand`) — the listener runs before pi's editor action, and only
+  a DIFFERENCE is a gesture, so a row click or a mid-stream flag sync cannot
+  move the tree. Fallback only for a pi without that getter (`expandReader`
+  returns undefined): observe the per-row `setExpanded` pass, armed for one tick.
+  Two constraints made the old unguarded observer impossible: pi 0.85's
   per-row result `MouseRegion` calls `setExpanded`, and an unguarded observer
   turned ANY such click into a whole-tree walk — one click on a row cell
   without a click region expanded every batch and thought (that walk's
-  invalidations is the "UI lags" part of the bug). `installTightSelfRows`
+  invalidations is the "UI lags" part of the bug). The getter is a declared
+  ExtensionUIContext member (since 0.51.2), so the path is typechecked; the
+  prototype observer is the fallback, not the norm. `installTightSelfRows`
   also strips that MouseRegion for self-shell rows (`createResultRegion`
   returns the component unwrapped) so an uncovered cell falls through to
   text selection instead of flipping pi's per-row `expanded` behind the
@@ -494,7 +512,18 @@ resolve to the monorepo root), and every bundled `@earendil-works/*` package is
 linked (pi-ai, pi-agent-core, pi-tui, …). Re-run it after a Pi update; it
 reads Pi's npm tree from `$PI_CODING_AGENT_MONOREPO` (the dev shell points it at
 nixpkgs' `pi-coding-agent`, since the CLI on PATH is Pi-Bolt, which ships no npm
-tree) and otherwise from `readlink -f "$(command -v pi)"` minus `/bin/pi`. The tracked
+tree) and otherwise from `readlink -f "$(command -v pi)"` minus `/bin/pi`.
+
+**Version skew is silent and expensive**: nixpkgs' `pi-coding-agent` can lag
+the Pi that Pi-Bolt bundles (`pkgs/pi-bolt/default.nix`'s `piVersion`). After
+the Pi-Bolt 1.3.1 bump the dev shell still had 1.5.2 while the runtime was
+1.6.0, so the gate passed on a tree that cannot see the breaking change — two
+`readonly string[]` errors only appeared against a real 1.6.0 tree. The script
+now prints a warning when they differ; supply a matching tree with
+`npm i @earendil-works/pi-coding-agent@<piVersion>` and set
+`PI_CODING_AGENT_MONOREPO` to that package root (give it a real
+`node_modules/@earendil-works/` of sibling packages and the rest of the npm
+hoist, as `typecheck.sh` expects). Do this whenever the Pi-Bolt pin moves. The tracked
 `plugins/package.json` (`"type": "module"`) is a typecheck-scope marker only —
 never installed; without it NodeNext infers CJS and
 `lib/thinking-fold/model-behaviors.ts`'s `import.meta` usage fails with TS1470.

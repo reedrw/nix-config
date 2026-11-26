@@ -43,6 +43,21 @@ if [ ! -d "$bundled" ]; then
   exit 1
 fi
 
+# Version skew: the runtime is Pi-Bolt, whose `piVersion` is the Pi the
+# extensions actually run against. Checking against a different Pi mostly
+# passes, and then hides exactly the breaking changes this gate exists for
+# (pi 1.6's `render(): readonly string[]`, for example). nixpkgs' pi can lag
+# the Pi-Bolt release, so say so instead of trusting the tree silently.
+repo_root="$(cd ../../../.. && pwd)"
+pinned="$(sed -n 's/^ *piVersion = "\([^"]*\)";/\1/p' "$repo_root/pkgs/pi-bolt/default.nix" 2>/dev/null | head -1 || true)"
+tree_version="$(sed -n 's/^[[:space:]]*"version": "\([^"]*\)".*/\1/p' "$monorepo/package.json" 2>/dev/null | head -1 || true)"
+if [ -n "$pinned" ] && [ -n "$tree_version" ] && [ "$pinned" != "$tree_version" ]; then
+  echo "typecheck: WARNING: checking against pi $tree_version, but Pi-Bolt bundles pi $pinned." >&2
+  echo "typecheck:          set PI_CODING_AGENT_MONOREPO to a $pinned tree" >&2
+  echo "typecheck:          (npm i @earendil-works/pi-coding-agent@$pinned), or this gate cannot see" >&2
+  echo "typecheck:          API and render-signature changes in the Pi the extensions run on." >&2
+fi
+
 rm -rf node_modules
 mkdir node_modules
 for entry in "$bundled"/*; do
