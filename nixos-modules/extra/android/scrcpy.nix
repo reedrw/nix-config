@@ -21,6 +21,9 @@
     serviceConfig = {
       Type = "simple";
       User = "adb";
+      # scrcpy exits 2 when the device disconnects mid-session — expected
+      # on unplug, not a service failure.
+      SuccessExitStatus = 2;
       StateDirectory = "scrcpy-audio";
       Environment = [
         "PIPEWIRE_RUNTIME_DIR=/run/pipewire"
