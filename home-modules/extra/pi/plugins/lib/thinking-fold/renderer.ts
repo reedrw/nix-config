@@ -65,6 +65,10 @@ export const DEFAULT_THINKING_FOLD_OPTIONS: ThinkingFoldOptions = {
 interface ComponentState {
   fullMessage?: AssistantMessage;
   renderedMessage?: AssistantMessage;
+  // True while the NATIVE updateContent runs inside rebuild(). The native
+  // method calls this.buildContent(...) internally; the buildContent hook
+  // (see createPatchRecord) must pass through instead of re-entering rebuild.
+  inNativeBuild?: boolean;
 }
 
 interface AssistantMessageInternals {
@@ -76,6 +80,19 @@ interface AssistantMessageInternals {
   // override would make pi emit a hidden Text instead of the marker-bearing
   // Markdown and defeat section detection).
   thinkingVisibilityOverrides?: Map<number, boolean>;
+}
+
+// Structure of the render-time content rebuild (buildContent) that the pi
+// bundled in Pi-Bolt 1.2.1 introduced — it reports version 1.5.2, but npm's
+// published 1.5.2 dist predates the compaction machinery, so the published
+// .d.ts does not declare it. Structural on purpose: the hook is
+// feature-detected, and the patch must still load on a pi without it.
+interface AssistantMessageRenderInternals {
+  buildContent?: (this: AssistantMessageComponent, message: AssistantMessage) => void;
+  // compactedCopy returns the fresh row that REPLACES this one in the
+  // transcript (pi's scheduleTranscriptCompaction does
+  // `children[i] = children[i].compactedCopy()`).
+  compactedCopy?: (this: AssistantMessageComponent) => AssistantMessageComponent | undefined;
 }
 
 interface MarkdownInternals {
@@ -93,6 +110,16 @@ interface PatchRecord {
   now: number;
   options: ThinkingFoldOptions;
   originalUpdate: AssistantMessageComponent["updateContent"];
+  // Compaction-era pi (see AssistantMessageRenderInternals): thaw() and
+  // render-time stale builds call buildContent directly, bypassing
+  // updateContent, with this.lastMessage — which is the fold's marker-bearing
+  // display clone, so the raw marker would render. Undefined on older pi,
+  // where those bypass paths don't exist.
+  originalBuildContent?: (this: AssistantMessageComponent, message: AssistantMessage) => void;
+  // Same era: the row handed back by compactedCopy replaces the original, so
+  // the timestamp's thought-row invalidator has to move to it (see
+  // adoptCompactedRow).
+  originalCompactedCopy?: (this: AssistantMessageComponent) => AssistantMessageComponent | undefined;
   states: WeakMap<AssistantMessageComponent, ComponentState>;
   components: Set<WeakRef<AssistantMessageComponent>>;
   knownComponents: WeakSet<AssistantMessageComponent>;
@@ -505,6 +532,33 @@ function collectThinkingRuns(message: AssistantMessage): NativeThinkingRun[] {
   return runs;
 }
 
+// Marker-bearing display clones → the session message they were derived from.
+// Compaction-era pi renders/reuses settled rows from component.lastMessage,
+// which is a clone by then, so this recovers the real message and no normal
+// path can paint a raw ⟪thinking-fold:<ts>:<run>⟫ marker.
+//
+// TWO channels are needed, because pi's compaction copies (compactedCopy →
+// freshCopy → copyOf) rebuild a message with `{ ...value }` — a shallow spread
+// of any plain object. The copy carries the SAME text but a DIFFERENT identity,
+// so an identity-keyed WeakMap misses it and the row adopts the marker as
+// source data (correct "Thought for Xs" label over a marker body).
+// The symbol stamp rides along with that spread (own enumerable symbol keys are
+// copied, unlike non-enumerables) and is invisible to JSON/Object.keys, so it
+// cannot leak into a session file or a rendered line. Symbol.for keeps every
+// module instance of the lib agreeing on the key.
+const MARKER_SOURCE = Symbol.for("@99percentpeople/pi-thinking-fold/source");
+const MARKED_SOURCES = new WeakMap<AssistantMessage, AssistantMessage>();
+
+interface StampedAssistantMessage extends AssistantMessage {
+  [MARKER_SOURCE]?: AssistantMessage;
+}
+
+function sourceOf(message: AssistantMessage): AssistantMessage {
+  return (
+    (message as StampedAssistantMessage)[MARKER_SOURCE] ?? MARKED_SOURCES.get(message) ?? message
+  );
+}
+
 function createMarkedThinkingMessage(
   message: AssistantMessage,
   behavior: EffectiveThinkingDisplayBehavior,
@@ -542,7 +596,10 @@ function createMarkedThinkingMessage(
     markRun(firstRun, 0, true);
   }
 
-  return { message: { ...message, content }, sections };
+  const markedMessage = { ...message, content } as StampedAssistantMessage;
+  markedMessage[MARKER_SOURCE] = message;
+  MARKED_SOURCES.set(markedMessage, message);
+  return { message: markedMessage, sections };
 }
 
 function getMarkdownInternals(component: Component): MarkdownInternals | undefined {
@@ -747,13 +804,35 @@ function setPatchRecord(record: PatchRecord | undefined): void {
   else delete prototype[PATCH_SYMBOL];
 }
 
+// Run the NATIVE updateContent with the buildContent hook suppressed: the
+// native method dispatches to this.buildContent(...) internally, and by then
+// the marked clone is state.renderedMessage — without the guard the hook
+// would re-enter rebuild (infinite recursion).
+function nativeUpdate(
+  record: PatchRecord,
+  component: AssistantMessageComponent,
+  state: ComponentState,
+  message: AssistantMessage,
+): void {
+  state.inNativeBuild = true;
+  try {
+    record.originalUpdate.call(component, message);
+  } finally {
+    state.inNativeBuild = false;
+  }
+}
+
 function rebuild(
   component: AssistantMessageComponent,
   state: ComponentState,
   record: PatchRecord,
 ): void {
-  const message = state.fullMessage;
-  if (!message) return;
+  // Defense in depth for the clone resolution in the updateContent/
+  // buildContent hooks: whatever reached state.fullMessage, never fold a fold
+  // display clone into itself — that renders the raw marker as the body.
+  const raw = state.fullMessage;
+  if (!raw) return;
+  const message = sourceOf(raw);
 
   const tree = customUiTree();
   // Register this row's invalidator with the lib on every rebuild (first
@@ -769,7 +848,7 @@ function rebuild(
     if (record.expanded || !message.content.some((block) => block.type === "thinking")) {
       // ctrl+t (explicit expand-all) or no thinking: native rendering.
       state.renderedMessage = message;
-      record.originalUpdate.call(component, message);
+      nativeUpdate(record, component, state, message);
       return;
     }
 
@@ -797,7 +876,7 @@ function rebuild(
       state.renderedMessage = stripped;
       internals.hideThinkingBlock = true;
       internals.hiddenThinkingLabel = "";
-      record.originalUpdate.call(component, stripped);
+      nativeUpdate(record, component, state, stripped);
       return;
     }
 
@@ -839,7 +918,7 @@ function rebuild(
     const marked = createMarkedThinkingMessage(message, behavior);
     if (!marked) {
       state.renderedMessage = message;
-      record.originalUpdate.call(component, message);
+      nativeUpdate(record, component, state, message);
       return;
     }
 
@@ -928,7 +1007,7 @@ function rebuild(
     };
 
     state.renderedMessage = marked.message;
-    record.originalUpdate.call(component, marked.message);
+    nativeUpdate(record, component, state, marked.message);
     const replaced = replaceMarkedThinkingSections(
       component,
       marked,
@@ -949,12 +1028,43 @@ function rebuild(
       // Pi changed its internal child layout. Never leak markers or damage the
       // message: fall back to the complete native rendering for this component.
       state.renderedMessage = message;
-      record.originalUpdate.call(component, message);
+      nativeUpdate(record, component, state, message);
     }
     tightenThinkingSpacing(component);
   } finally {
     internals.hideThinkingBlock = nativeHidden;
   }
+}
+
+// pi's compaction REPLACES a settled row with the object handed back by
+// compactedCopy(), while the tree's invalidator for that timestamp still
+// points at the detached original (registerThoughtRow keeps ONE callback per
+// timestamp, set by the row's last rebuild). A tree toggle — batch header
+// click, thought click, ctrl+o — then repaints a component nobody renders, so
+// the row keeps its cached lines: expanding shows the branch label but no
+// reasoning until an unrelated full repaint happens to thaw the copy. Hand the
+// invalidation to the row that is actually displayed.
+function adoptCompactedRow(
+  record: PatchRecord,
+  original: AssistantMessageComponent,
+  copy: AssistantMessageComponent,
+): void {
+  const copyView = copy as unknown as { lastMessage?: AssistantMessage };
+  const raw = copyView.lastMessage ?? record.states.get(original)?.fullMessage;
+  const timestamp = raw ? sourceOf(raw).timestamp : undefined;
+  if (timestamp === undefined) return;
+  customUiTree().registerThoughtRow(timestamp, () => copy.invalidate());
+}
+
+function trackComponent(
+  record: PatchRecord,
+  component: AssistantMessageComponent,
+  state: ComponentState,
+): void {
+  record.states.set(component, state);
+  if (record.knownComponents.has(component)) return;
+  record.knownComponents.add(component);
+  record.components.add(new WeakRef(component));
 }
 
 function forEachLiveComponent(
@@ -1054,16 +1164,61 @@ function createPatchRecord(options: Partial<ThinkingFoldOptions>): PatchRecord {
     const state = record.states.get(this) ?? {};
 
     // Container.invalidate() passes Pi's last display-only marker clone back
-    // through updateContent(). Never mistake that clone for session source data.
-    if (message !== state.renderedMessage) state.fullMessage = message;
-
-    record.states.set(this, state);
-    if (!record.knownComponents.has(this)) {
-      record.knownComponents.add(this);
-      record.components.add(new WeakRef(this));
+    // through updateContent(). Never mistake that clone for session source
+    // data: resolve it to the message it was derived from. This is not just
+    // the CURRENT row's clone — pi's compaction copies (compactedCopy →
+    // freshCopy) inherit the original's lastMessage (a marked clone) while
+    // carrying NO fold state, so the old `message !== state.renderedMessage`
+    // guard adopted the clone as fullMessage and the next rebuild folded the
+    // fold into itself: correct label, marker as the body.
+    if (message !== state.renderedMessage) {
+      state.fullMessage = sourceOf(message);
     }
+
+    trackComponent(record, this, state);
     rebuild(this, state, record);
   };
+
+  // Compaction-era pi renders the settled transcript by COMPACTING rows: compact()
+  // throws away a row's children and keeps the rendered lines, and the next
+  // interaction (click — the whole tree is click-to-toggle — a resize, or a
+  // width change) thaws it with `buildContent(this.lastMessage)` straight from
+  // renderShared/renderLive. That bypasses updateContent entirely, and
+  // this.lastMessage is the fold's marker-bearing display clone, so the thaw
+  // rebuilt the raw ⟪thinking-fold:<ts>:<run>⟫ marker as the thought body.
+  // Route those rebuilds through the same mark-and-replace path.
+  const renderInternals = prototype as unknown as AssistantMessageRenderInternals;
+  const originalBuildContent = renderInternals.buildContent;
+  if (typeof originalBuildContent === "function") {
+    record.originalBuildContent = originalBuildContent;
+    renderInternals.buildContent = function (message: AssistantMessage): void {
+      const state = record.states.get(this) ?? {};
+      if (state.inNativeBuild) {
+        // rebuild()'s own native pass: the marked clone is REQUIRED here —
+        // replaceMarkedThinkingSections locates sections by its marker text.
+        originalBuildContent.call(this, message);
+        return;
+      }
+      // thaw()/invalidate() hand back this.lastMessage. For a compaction copy
+      // that is a marker clone with no fold state — resolve it (below), adopt
+      // the copy as a tracked row, and fold it like the original.
+      if (message !== state.renderedMessage) {
+        state.fullMessage = sourceOf(message);
+      }
+      trackComponent(record, this, state);
+      rebuild(this, state, record);
+    };
+  }
+
+  const originalCompactedCopy = renderInternals.compactedCopy;
+  if (typeof originalCompactedCopy === "function") {
+    record.originalCompactedCopy = originalCompactedCopy;
+    renderInternals.compactedCopy = function (this: AssistantMessageComponent) {
+      const copy = originalCompactedCopy.call(this);
+      if (copy) adoptCompactedRow(record, this, copy);
+      return copy;
+    };
+  }
 
   setPatchRecord(record);
   return record;
@@ -1117,6 +1272,11 @@ export function installThinkingFoldPatch(
       if (record.owners > 0 || getPatchRecord() !== record) return;
 
       prototype.updateContent = record.originalUpdate;
+      const renderInternals = prototype as unknown as AssistantMessageRenderInternals;
+      if (record.originalBuildContent) renderInternals.buildContent = record.originalBuildContent;
+      if (record.originalCompactedCopy) {
+        renderInternals.compactedCopy = record.originalCompactedCopy;
+      }
       setPatchRecord(undefined);
     },
   };
