@@ -126,6 +126,55 @@ follow, both of which fail quietly otherwise:
   fallback renderer (raw truncated output). A TDZ/ReferenceError in a renderer
   looks like "glances disappeared". Debug by running a real session JSONL through
   `scanToolGroupsFromHistory` + renderers with a mock theme and count throws.
+- **Hook `buildContent` AND resolve clones, not just `updateContent`** (thinking-fold): the pi
+  bundled in Pi-Bolt 1.2.1 compacts the settled transcript — `compact()` drops
+  a row's children and caches its rendered lines, and `scheduleTranscriptCompaction`
+  REPLACES every settled row with `compactedCopy()` → `freshCopy`, a copy with
+  NO fold state that INHERITS `lastMessage` — the fold's marker-bearing display
+  clone. Two rebuild entries then bypass `updateContent`'s state guard:
+  thaw()/width change → `buildContent(this.lastMessage)`, and
+  invalidate()/theme change/invalidateOnly → `updateContent(this.lastMessage)`.
+  If either adopts the clone as source data, the next rebuild folds the fold
+  into itself — the reasoning text IS the marker — and the row renders a
+  correct "Thought for Xs" label over the raw `⟪thinking-fold:<ts>:<run>⟫`
+  body (the "why is my reasoning a placeholder" bug; only visible when the
+  row is expanded — collapsed sections hide the body, which blinds naive
+  marker checks). The patch now hooks `buildContent` too, feature-detected
+  (that pi reports 1.5.2, but npm's published 1.5.2 dist predates compaction
+  and its `.d.ts` declares neither `buildContent` nor `compact`), and every
+  entry resolves incoming messages through a WeakMap of clone → source
+  message, with the same resolution as defense in depth at the top of
+  `rebuild`. THREE traps, each of which produced a false "fixed":
+  1. the native `updateContent` calls `this.buildContent` internally, so
+     re-entry must be suppressed (`inNativeBuild`) or the hook recurses
+     forever;
+  2. **the clone's identity does not survive pi's copy** — `freshCopy` copies
+     fields with `copyOf`, which spreads any plain object, so a compaction
+     copy's `lastMessage` is a NEW object with the same marker text. An
+     identity-keyed WeakMap (clone → source message) MISSES it, the marker is
+     adopted as source data, and the row renders its correct label over a
+     marker body. The clone therefore carries the source message on an own
+     ENUMERABLE SYMBOL property (`Symbol.for(...)`): spreads copy symbol keys
+     (non-enumerables are skipped), and symbols are invisible to
+     `JSON.stringify`/`Object.keys`, so they cannot reach a session file or a
+     rendered line. `sourceOf()` reads the stamp first, then the WeakMap;
+  3. leak assertions must render EXPANDED rows — collapsed sections hide the
+     body — and a harness that copies rows must mirror `compactedCopy()`
+     exactly (`clear()` + `addChild(new Container)`); without that it renders
+     the ORIGINAL row's children and reports a clean pass while the app leaks.
+  A fourth trap is about REPAINTING rather than markers: the tree keeps ONE
+  thought-row invalidator per timestamp (`registerThoughtRow` → a Map) set by
+  the row's last rebuild, but compaction REPLACES the row with
+  `compactedCopy()`. The invalidator then points at the detached original, so
+  a header/thought/ctrl+o toggle repaints a component nobody renders — the
+  reasoning stays hidden (or stale children stay printed under a closed
+  header) until some unrelated full repaint thaws the copy. `compactedCopy` is
+  patched (feature-detected) so the copy takes over the timestamp's
+  invalidator. Test it by clicking once and draining deferred invalidators —
+  NEVER by calling `updateContent` by hand in the assertion, which masks the
+  bug. Covered by `OK-THINK-FOLD-THAW` and `OK-THINK-FOLD-COMPACT-COPY`; the
+  live symptoms were also replayed from a real session JSONL (grouping scan →
+  open batches → rows → compaction copies → invalidations → expand).
 - **`ctx.ui.notify` is not hookable** (no renderer/event); prefer folding notices
   into tool-result content (a `tool_result` handler may return replacement
   `content`) — see `nix-comma.ts`.
