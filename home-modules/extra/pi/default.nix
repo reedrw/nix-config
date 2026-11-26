@@ -23,7 +23,6 @@ let
   extensionPlugins = lib.filterAttrs (_: p: p.passthru.piKind == "extension") plugins;
   libPlugins = lib.filterAttrs (_: p: p.passthru.piKind == "lib") plugins;
   dirPlugins = lib.filterAttrs (_: p: p.passthru.piKind == "package") plugins;
-  assetPlugins = lib.filterAttrs (_: p: p.passthru.piKind == "assets") plugins;
 
   extensionFiles = lib.listToAttrs (
     lib.mapAttrsToList (name: plugin: {
@@ -60,18 +59,6 @@ let
         source = plugin;
       };
     }) dirPlugins
-  );
-
-  # Generated asset directories (e.g. the pet's kitty-graphics frames) symlinked
-  # next to the extensions; extensions resolve them via import.meta.url.
-  assetFiles = lib.listToAttrs (
-    lib.mapAttrsToList (name: plugin: {
-      name = ".pi/agent/extensions/${name}";
-      value = {
-        force = true;
-        source = plugin;
-      };
-    }) assetPlugins
   );
 
   # Stylix base16 scheme attrs (base00..base0F, hex without '#'). Consumed
@@ -250,7 +237,7 @@ let
   # Everything the plugin set puts in the agent dir, keyed by its path there.
   # Deployed as-is, and handed to compile.nix so the extensions are baked into
   # Pi-Bolt at exactly these store paths.
-  pluginAgentFiles = extensionFiles // libFiles // assetFiles // dirPackageFiles;
+  pluginAgentFiles = extensionFiles // libFiles // dirPackageFiles;
 
   # pi's settings.json. Also the source of the package list compile.nix needs
   # to find the local-dir packages it compiles in.

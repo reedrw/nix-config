@@ -108,7 +108,7 @@ follow, both of which fail quietly otherwise:
   import.meta.url))` works when the extension runs from files and throws ENOENT
   once it is compiled in. Use `lib/agent-dir.ts` — `agentPath("extensions", …)`
   — and keep the `import.meta.url` path only as an `existsSync` fallback (see
-  `lib/thinking-fold/model-behaviors.ts`, `pet.ts`). The compiled copy is only
+  `lib/thinking-fold/model-behaviors.ts`). The compiled copy is only
   used while the deployed file is unchanged; anything you hand-edit straight
   into `~/.pi/agent` keeps loading from its files.
 - **Editing any file here rebuilds the compiled pi-bolt** (bundle + AOT + a
