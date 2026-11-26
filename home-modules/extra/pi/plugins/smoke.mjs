@@ -55,7 +55,7 @@ import {
 	setLiveThemeSource,
 	shimmerFrame,
 } from "./lib/custom-ui.ts";
-import { getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
+import { Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { ToolExecutionComponent, AssistantMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
 import { installThinkingFold } from "./lib/thinking-fold/index.ts";
 import {
@@ -1399,6 +1399,198 @@ if (formatStreamingThinkingSeconds(90_000) !== "1m 30s") throw new Error("format
 		foldPatch.dispose();
 	}
 }
+
+// Compaction-era pi transcript lifecycle: a settled row is compacted
+// (children dropped, rendered lines cached), REPLACED by compactedCopy() →
+// freshCopy — a copy with NO fold state that INHERITS lastMessage, the fold's
+// marker-bearing display clone — and thawed/rebuilt on the next interaction
+// through TWO entries that both bypass the fold's updateContent state guard:
+//   - thaw()/width change → buildContent(this.lastMessage)
+//   - invalidate()/theme change/invalidateOnly → updateContent(this.lastMessage)
+// If either entry adopts the clone as session source data, the next rebuild
+// folds the fold into itself: the reasoning text IS the marker, so the row
+// renders a correct "Thought for Xs" label over the raw
+// ⟪thinking-fold:<ts>:<run>⟫ body. Both entries must resolve the clone
+// through the fold's clone→source WeakMap. Assertions render EXPANDED rows
+// (a click on the thought): collapsed sections hide the body, which blinds
+// a marker check. The installed pi here may predate compaction (the hook is
+// feature-detected), so install a stand-in `buildContent` BEFORE the patch —
+// the shape pi has at extension-load time. Either way the marker must never
+// reach the rendered lines.
+const MARKER_PROBE = "thinking-fold:";
+const UNSET_BUILDCONTENT = !("buildContent" in AssistantMessageComponent.prototype);
+if (UNSET_BUILDCONTENT) {
+	AssistantMessageComponent.prototype.buildContent = function (message) {
+		this.contentContainer.clear();
+		for (const block of message.content) {
+			const text = block.type === "thinking" ? block.thinking : block.type === "text" ? block.text : "";
+			if (text) this.contentContainer.addChild(new Text(text, 0, 0));
+		}
+	};
+}
+// pi's compaction stand-in: freshCopy semantics (a plain message is SPREAD, so
+// lastMessage loses identity) plus a fresh container — compactedCopy replaces
+// the settled row in the transcript.
+const UNSET_COMPACTEDCOPY = !("compactedCopy" in AssistantMessageComponent.prototype);
+if (UNSET_COMPACTEDCOPY) {
+	const copyOf = (value) =>
+		Array.isArray(value)
+			? value.slice()
+			: value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype
+				? { ...value }
+				: value;
+	AssistantMessageComponent.prototype.compactedCopy = function () {
+		const copy = Object.create(Object.getPrototypeOf(this));
+		for (const [key, value] of Object.entries(this)) copy[key] = copyOf(value);
+		copy.contentContainer = new this.contentContainer.constructor();
+		copy.clear();
+		copy.addChild(copy.contentContainer);
+		return copy;
+	};
+}
+// Leak assertions must look at an EXPANDED row: collapsed fold sections hide
+// the body, so a marker in the content would be invisible to render().
+const assertCleanExpanded = (component, what) => {
+	const ts = component.lastMessage.timestamp;
+	// The thought click is a TOGGLE with per-timestamp state — expand only if
+	// not already open, or successive assertions would re-collapse the row.
+	if (!branchScope(ts).contentOpen) handleActionUrl(`pi-action://node/thought/${ts}`);
+	component.updateContent(component.lastMessage);
+	const rendered = component.render(100).join("\n");
+	if (rendered.includes(MARKER_PROBE)) {
+		throw new Error(`${what} must never paint the fold marker: ${JSON.stringify(rendered)}`);
+	}
+	if (!rendered.includes("reasoning hidden behind the fold")) {
+		throw new Error(`${what} must render the reasoning when expanded: ${JSON.stringify(rendered.slice(0, 400))}`);
+	}
+};
+{
+	const foldPatch = installThinkingFoldPatch({});
+	try {
+		resetToolGroups();
+		initTheme("dark"); // Markdown rendering needs pi's theme singleton
+		const thawMessage = {
+			role: "assistant",
+			timestamp: 6200,
+			stopReason: "stop",
+			content: [{ type: "thinking", thinking: "reasoning hidden behind the fold" }],
+		};
+		foldPatch.beginMessage(thawMessage, 0);
+		foldPatch.completeMessage(thawMessage, 2000);
+		const component = new AssistantMessageComponent(thawMessage, false);
+
+		// Simulate pi's compact(): the row's children are dropped, its rendered
+		// lines cached. Only buildContent can put them back.
+		component.contentContainer.clear();
+
+		// Simulate thaw(): pi rebuilds from lastMessage — the marked clone.
+		if (!component.lastMessage) throw new Error("pi component must retain lastMessage for the thaw path");
+		component.buildContent(component.lastMessage);
+		if (!component.contentContainer.children.some((child) => child.constructor.name === "RenderedThinkingSection")) {
+			throw new Error(
+				`thaw must re-fold the reasoning: ${JSON.stringify(component.contentContainer.children.map((c) => c.constructor.name))}`,
+			);
+		}
+		assertCleanExpanded(component, "thaw");
+
+		// A row pi copied (compactedCopy → freshCopy) has NO fold state but
+		// INHERITS lastMessage — the marked clone. Both of its rebuild entries
+		// (buildContent from a thaw, and updateContent from invalidate — theme
+		// change, invalidateOnly, tree walk) must resolve the clone to the real
+		// message: adopting it as source data folds the fold into itself and
+		// paints the raw marker as the thought body under a CORRECT label.
+		// freshCopy → copyOf spreads a plain message into a NEW object: the copy
+		// carries the same text with a different IDENTITY, so an identity-keyed
+		// WeakMap cannot recognise it. This is the exact shape the live leak took
+		// (the identity-preserving variant below had passed while the app leaked).
+		const copy = new AssistantMessageComponent(undefined, false);
+		copy.lastMessage = { ...component.lastMessage };
+		copy.buildContent(copy.lastMessage);
+		if (!copy.contentContainer.children.some((child) => child.constructor.name === "RenderedThinkingSection")) {
+			throw new Error(
+				`a copied row must fold its inherited clone: ${JSON.stringify(copy.contentContainer.children.map((c) => c.constructor.name))}`,
+			);
+		}
+		assertCleanExpanded(copy, "copied row (buildContent entry)");
+
+		// The invalidate() entry: the poison vector that produced the live leak
+		// (theme change / invalidateOnly / tree walk → updateContent(lastMessage)
+		// on a copy with no fold state).
+		const copy2 = new AssistantMessageComponent(undefined, false);
+		copy2.lastMessage = { ...component.lastMessage };
+		copy2.updateContent(copy2.lastMessage);
+		if (!copy2.contentContainer.children.some((child) => child.constructor.name === "RenderedThinkingSection")) {
+			throw new Error(
+				`invalidated copy must stay folded: ${JSON.stringify(copy2.contentContainer.children.map((c) => c.constructor.name))}`,
+			);
+		}
+		assertCleanExpanded(copy2, "copied row (updateContent entry)");
+
+		// And the original row is untouched by any of this.
+		assertCleanExpanded(component, "original row");
+	} finally {
+		foldPatch.dispose();
+	}
+}
+console.log("OK-THINK-FOLD-THAW");
+
+// Compaction REPLACES a settled row: `children[i] = children[i].compactedCopy()`.
+// The tree's thought-row invalidator is ONE callback per timestamp, registered
+// by the row's last rebuild — so after the replacement it pointed at the
+// detached original and a toggle repainted a component nobody renders. The
+// symptom: expanding shows the branch label ("Thought for Xs") but no
+// reasoning, and only an unrelated full repaint revives it — the "click a few
+// times before the thinking appears" bug. The invalidator must follow the copy.
+{
+	const foldPatch = installThinkingFoldPatch({});
+	try {
+		resetToolGroups();
+		initTheme("dark");
+		const compactHistory = [
+			{
+				type: "message",
+				message: {
+					role: "assistant",
+					timestamp: 7000,
+					content: [
+						{ type: "thinking", thinking: "reasoning revealed by one click" },
+						{ type: "toolCall", id: "cc1", name: "bash", arguments: { command: "echo hi" } },
+					],
+				},
+			},
+		];
+		trackGroupToolCall("cc1");
+		closeBatch();
+		scanToolGroupsFromHistory(compactHistory);
+
+		const live = new AssistantMessageComponent(compactHistory[0].message, false);
+		// pi replaces the settled row with the compaction copy; the original is
+		// no longer in the transcript.
+		const shown = live.compactedCopy();
+		if (shown === live) throw new Error("compactedCopy stand-in must return a distinct row");
+		if (shown.render(100).join("\n").includes("reasoning revealed by one click")) {
+			throw new Error("collapsed settled row must not render its reasoning");
+		}
+
+		// One click on the thought row. The lib defers invalidators with
+		// setTimeout(0) — drain them in the suite's single await instead of
+		// calling updateContent by hand (which would mask the bug).
+		if (!branchScope(7000).contentOpen) handleActionUrl("pi-action://node/thought/7000");
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		if (!branchScope(7000).contentOpen) throw new Error("the click must open the thought row");
+		const clicked = shown.render(100).join("\n");
+		if (!clicked.includes("reasoning revealed by one click")) {
+			throw new Error(
+				`one expand click must repaint the REPLACEMENT row (invalidator still on the detached original): ${JSON.stringify(clicked.slice(0, 400))}`,
+			);
+		}
+	} finally {
+		foldPatch.dispose();
+	}
+}
+if (UNSET_COMPACTEDCOPY) delete AssistantMessageComponent.prototype.compactedCopy;
+if (UNSET_BUILDCONTENT) delete AssistantMessageComponent.prototype.buildContent;
+console.log("OK-THINK-FOLD-COMPACT-COPY");
 
 // Streaming click → full + follow mode: with the thought still streaming
 // (no completedAt), the streamOpen flag renders ALL reasoning lines through
