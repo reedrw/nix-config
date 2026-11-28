@@ -6,11 +6,7 @@ in
   # last gtk easyeffects version
   easyeffects = pkgs.mv.version "easyeffects" "7.2.5";
 
-  adwsteamgtk = pkgs.adwsteamgtk.overrideAttrs (old: {
-    patches = (old.patches or []) ++ [
-      ./patches/adwsteamgtk/fix_custom_css_permissions.patch
-    ];
-  });
+  adwsteamgtk = pkgs.mv.tip.adwsteamgtk;
 
   librepods = pkgs.librepods.overrideAttrs (old: {
     patches = (old.patches or []) ++ [
