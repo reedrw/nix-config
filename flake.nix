@@ -3,7 +3,7 @@ let self = {
 
   # {{{ Inputs
   inputs = {
-    nixpkgs.url = "https://channels.nixos.org/nixos-26.05/nixexprs.tar.zst";
+    nixpkgs.url = "https://channels.nixos.org/nixos-26.11/nixexprs.tar.zst";
     multiverse.url = "github:fzakaria/nixpkgs-multiverse";
     # nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
     nixos-hardware.url = "github:NixOS/nixos-hardware";
@@ -24,7 +24,10 @@ let self = {
     };
 
     ez-configs = {
-      url = "github:ehllie/ez-configs";
+      # TODO: revert to upstream once PR #27 (stdenv.is* deprecation fix) merges:
+      # https://github.com/ehllie/ez-configs/pull/27
+      # url = "github:ehllie/ez-configs";
+      url = "github:magistau/ez-configs/stdenv-is";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-parts.follows = "flake-parts";
     };
@@ -40,12 +43,13 @@ let self = {
     };
 
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     stylix = {
-      url = "github:nix-community/stylix/release-26.05";
+      url = "github:nix-community/stylix";
+      # url = "github:nix-community/stylix/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -55,7 +59,7 @@ let self = {
     };
 
     aagl = {
-      url = "github:ezKEa/aagl-gtk-on-nix/release-26.05";
+      url = "github:ezKEa/aagl-gtk-on-nix/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };

@@ -4,7 +4,7 @@
   boot.loader.grub.configurationName = lib.mkDefault "Default - ${util.versionSuffix}";
   environment.etc."nixos/tree-version".text = util.versionSuffix;
   services = {
-    journald.extraConfig = "SystemMaxUse=500M";
+    journald.settings.Journal.SystemMaxUse = "500M";
     udisks2.enable = true;
     dbus.implementation = "broker";
     irqbalance.enable = true;

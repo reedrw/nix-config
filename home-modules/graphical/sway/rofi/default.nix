@@ -7,9 +7,9 @@ in
   programs.rofi = {
     enable = true;
     package = pkgs.rofi;
-    font = "FantasqueSansM Nerd Font Bold ${toString (dp 10)}";
     plugins = [ pkgs.rofi-emoji ];
-    extraConfig = {
+    settings = {
+      font = "FantasqueSansM Nerd Font Bold ${toString (dp 10)}";
       # nerd-font glyphs replace the mode labels in the prompt
       display-run = ""; # nf-fa-search
       display-emoji = "󰱰"; # nf-md-emoticon_excited

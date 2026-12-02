@@ -13,7 +13,7 @@
       noto-fonts-color-emoji
       open-sans
       source-code-pro
-      ttf_bitstream_vera
+      ttf-bitstream-vera
       fantasque-sans-mono
       nerd-fonts.fantasque-sans-mono
       nerd-fonts.caskaydia-cove

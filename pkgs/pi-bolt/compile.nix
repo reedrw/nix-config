@@ -27,10 +27,8 @@
 #     help).
 {
   lib,
-  stdenv,
   stdenvNoCC,
   writeText,
-  patchelf,
   util-linux,
   pi-bolt,
   runtime,
@@ -93,12 +91,10 @@ stdenvNoCC.mkDerivation {
   pname = "pi-bolt-compiled";
   inherit (pi-bolt) version;
 
-  # `script` for the pty below, patchelf for the bundled executable (Bun writes
-  # it with a generic /lib64 dynamic loader, which does not exist on NixOS).
-  nativeBuildInputs = [ util-linux patchelf ];
-
   # Nothing to unpack: the release is copied out of ${pi-bolt} in buildPhase.
   unpackPhase = "true";
+
+  nativeBuildInputs = [ util-linux ];
 
   buildPhase = ''
     runHook preBuild
@@ -178,10 +174,6 @@ stdenvNoCC.mkDerivation {
       )
     fi
     chmod 755 compiled-pi
-    patchelf \
-      --set-interpreter "$(cat ${stdenv.cc}/nix-support/dynamic-linker)" \
-      --set-rpath "${lib.makeLibraryPath [ stdenv.cc.libc ]}" \
-      compiled-pi
 
     # The binary must report the release it was built from.
     ./compiled-pi --version > version.txt

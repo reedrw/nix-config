@@ -5,7 +5,7 @@ in
 {
   services.mullvad-vpn = {
     enable = lib.mkDefault true;
-    package = pkgs.mullvad-vpn;
+    gui.enable = true;
 
   # mullvad-vpn currently repackages a prebuilt .deb (built without
   # --features cgroup2), so the daemon falls back to mounting a cgroupv1
@@ -24,6 +24,10 @@ in
   #   ];
   # });
   };
+
+  environment.systemPackages = [ (pkgs.aliasToPackage {
+    mullvad-gui = "mullvad-vpn";
+  }) ];
 
   systemd.services.mullvad-daemon = {
     after = [
