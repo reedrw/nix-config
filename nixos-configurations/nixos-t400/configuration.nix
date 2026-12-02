@@ -24,7 +24,7 @@
   };
 
   services.mullvad-vpn.enable = false;
-  services.logind.lidSwitch = "ignore";
+  services.logind.settings.Login.HandleLidSwitch = "ignore";
 
   networking.firewall.allowedTCPPorts = [
     8080

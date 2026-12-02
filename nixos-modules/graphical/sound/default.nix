@@ -11,7 +11,6 @@
     systemWide = true;
 
     pulse.enable = true;
-    jack.enable = true;
     extraConfig.pipewire = {
       "99-playback-96khz" = {
         "context.properties" = {
@@ -27,11 +26,6 @@
 
     # https://github.com/wwmm/easyeffects/issues/2521#issuecomment-2134144237
     wireplumber = {
-      package = pkgs.wireplumber.overrideAttrs (old: {
-        patches = (old.patches or []) ++ [
-          ./state-stream-guards.patch
-        ];
-      });
       configPackages = [
         (pkgs.writeTextDir "share/wireplumber/wireplumber.conf.d/51-priority-defaults.conf" ''
           wireplumber.settings = {

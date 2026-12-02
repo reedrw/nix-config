@@ -73,7 +73,6 @@ stdenv.mkDerivation (finalAttrs:
         install -Dm755 bun $out/bin/bun
         patchelf \
           --set-interpreter "$(cat ${stdenv.cc}/nix-support/dynamic-linker)" \
-          --set-rpath "${lib.makeLibraryPath [ stdenv.cc.libc ]}" \
           $out/bin/bun
         runHook postInstall
       '';

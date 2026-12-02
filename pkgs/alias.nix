@@ -3,6 +3,9 @@ let
   inherit (pkgs) lib;
 in
 {
+  # removed in 26.11; TODO: find replacement
+  adbfs-rootless = pkgs.mv.version "adbfs-rootless" "0-unstable-2023-03-21";
+
   # last gtk easyeffects version
   easyeffects = pkgs.mv.version "easyeffects" "7.2.5";
 
@@ -11,12 +14,6 @@ in
   librepods = pkgs.librepods.overrideAttrs (old: {
     patches = (old.patches or []) ++ [
       ./patches/librepods/pa-eol-deadlock.patch
-    ];
-  });
-
-  jellyfin-mpv-shim = pkgs.jellyfin-mpv-shim.overrideAttrs (old: {
-    patches = (old.patches or []) ++ [
-      ./patches/jellyfin-mpv-shim/pass.patch
     ];
   });
 
