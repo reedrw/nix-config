@@ -110,6 +110,7 @@ in
       after = [
         "sshd.service"
         "mullvad-daemon.service"
+        "mullvad-split-tunnel.service"
       ];
     };
   };
