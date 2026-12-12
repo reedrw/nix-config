@@ -24,11 +24,11 @@
 
 let
   hashes = {
-    x64 = "sha256-cHVmi7H97tw0Lzt6VSmM+tpu2t+/oJiUDrcGySG+rSc=";
-    x64-baseline = "sha256-a/kz9CzrS5Eh/6/S68WeiZlbroiOgPxYjDIhpPYfZvQ=";
-    x64-jit = "sha256-TqBOqUF7iVTNHbF1uaC36I2PmmYAndux1vQOWu4eiJU=";
-    arm64 = "sha256-+sRqa1wy8JqbmQbZ62i+utEgfBsKFd4gWYTD61RyPzY=";
-    arm64-jit = "sha256-oDCLZL9mvUNE6l0nlh2n33VGH3c7OPza3uhPqRT3eus=";
+    x64 = "sha256-mvyaboMSzjOx+HGqLCTLG1s4bfqKVfwHiaGV2e0mR7M=";
+    x64-baseline = "sha256-QmaZjcA90hV/v0jtvNwVOKElAXRmguC3bQunWy5VkXA=";
+    x64-jit = "sha256-xVTMH/y0pjn0p8ShCdGEwC4ynncdLmZbgIertGRhh4g=";
+    arm64 = "sha256-vUTbuKl6ptmfB+wc/e4puvdCebWQVDEEgF7MhPdi9TU=";
+    arm64-jit = "sha256-AtVXseMeRw80KKAEjwofp3FIcW9b5+yx/ZDdBjKSNhs=";
   };
 
   # `pi-bolt compile` (compile.nix) needs two extra release assets, per
@@ -36,10 +36,10 @@ let
   # extensions with, and the "compile kit" (node_modules and build scaffolding)
   # they are bundled against. Fetched here so compiling needs no network.
   compileHashes = {
-    x64-runtime = "sha256-x553yV/4ULC50tOJ0iW6aYcCN+dQBuzCbxu11Ynm/9I=";
-    x64-kit = "sha256-WX4NVk1fwgKe8FPxDkWBnJRBRlIVGVk0inXwR16sQlU=";
-    arm64-runtime = "sha256-q7fXPrtuCYL0N9UiJiONJ2mb3UhilODYJ3yy+zFvoMs=";
-    arm64-kit = "sha256-fUDrpSozfq+JEICDxh0dDxhCjejbbyervxXjdHnEa28=";
+    x64-runtime = "sha256-mWxdOlEhYrK1B6viysmZzje+I5qmufSLhYaCiFgiB2Y=";
+    x64-kit = "sha256-caL8nfhwzLrEQzyPkNwv8CnD0uUu1uHuPtgAht7gIoY=";
+    arm64-runtime = "sha256-OmmmSReQLMmj2qj1fMr4dErGIcZnc1RtBBUkhxqjF38=";
+    arm64-kit = "sha256-NEFOZL4cA5YPL+SBsWmRhwqEWLIb4EBdRCIvjCXiJe0=";
   };
 in
 stdenv.mkDerivation (finalAttrs:
@@ -108,7 +108,7 @@ stdenv.mkDerivation (finalAttrs:
   in
   {
   pname = "pi-bolt";
-  version = "1.4.0";
+  version = "1.4.1";
 
   src = fetchurl {
     url = "https://github.com/opensec-git/Pi-Bolt/releases/download/bolt-v${finalAttrs.version}/pi-bolt-linux-${variant}.tar.xz";
@@ -152,7 +152,7 @@ stdenv.mkDerivation (finalAttrs:
     # The Pi release this Pi-Bolt build is compiled from, not the Pi-Bolt
     # release version: `pi-bolt --version` prints both. Used by pi settings
     # that track Pi's changelog.
-    piVersion = "1.7.0";
+    piVersion = "1.9.0";
   };
 
   meta = {

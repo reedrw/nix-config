@@ -500,8 +500,8 @@
       ]
     },
     "express-rate-limit": {
-      "version": "8.7.5",
-      "hash": "sha512-wi+v38cx2EqD0JnhE/e74o5tFqKWUOAPFJIgyEiqJ8v2MNpoOAA3kI2hXYOI+YM+HE5yqbdAlVxm2GqOIeYOgA==",
+      "version": "8.7.6",
+      "hash": "sha512-dJhOEVq65pkGdDvM1sw/w8FbZTC+zvbfK53sW/7wXLnIaNw6p9lD9R5jz87T1XAyOKrxU8ICDlibW9VvlZ9p4Q==",
       "dependencies": [
         "debug",
         "ip-address"
@@ -1031,8 +1031,8 @@
       "hash": "sha512-uoC91kObxhuNeuDSpiMvNUfhQE3Mb6zk8+0/We0iwG9Z8jlQjbYrny4fya8H231ZhoCYuZlRx4EvNSyi5ENs5g=="
     },
     "pi-context-view": {
-      "version": "0.9.1",
-      "hash": "sha512-eShugzd0pnCHz0XQTGCAB3GrVm3OH2wVXjDKwkICX9QKuFojMFd8hfXBKGsDRoHrVaHZpATBnYBzZ3IiLj7f1A=="
+      "version": "0.10.0",
+      "hash": "sha512-Sbp4k0IaA9uhEB5VoLYXbg6ExpKaEadMM/9dXDnDmsyYu81FIH1gjCQQCWmy1VrWMPkb29JveO9BlUiQsEn3ng=="
     },
     "pi-image-view": {
       "version": "0.5.0",
