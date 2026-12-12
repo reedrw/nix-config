@@ -38,7 +38,7 @@ jobs:
       uses: canidae-solutions/lix-quick-install-action@v5
 
     - name: Install Cachix
-      uses: cachix/cachix-action@v17
+      uses: cachix/cachix-action@v18
       continue-on-error: true
       with:
         useDaemon: false
