@@ -1,14 +1,17 @@
-// Remember the last model/provider used and restore it at startup.
+// Remember the last model/provider used and restore it at startup and on
+// /new and /clear.
 //
 // pi's own "save as startup default" (Ctrl+S in /model) writes
 // defaultModel/defaultProvider into ~/.pi/agent/settings.json — which is
 // declaratively managed by home-manager, so the saved value resets on every
 // switch. This extension persists the last model selection to a mutable state
-// file instead and applies it on the next interactive startup:
+// file instead and applies it on the next interactive startup and whenever
+// a fresh session starts:
 //   - model_select (source "set"/"cycle") -> save {provider, modelId}
-//   - session_start (reason "startup")    -> apply the saved model via
-//     pi.setModel(), falling back silently to the settings default when the
-//     state file is missing, corrupt, or the model no longer exists.
+//   - session_start (reason "startup" or "new") -> apply the saved model
+//     via pi.setModel(), falling back silently to the settings default when
+//     the state file is missing, corrupt, or the model no longer exists.
+//     "new" covers /new and /clear, which also start a fresh session.
 // Session switch flows are untouched: /resume, /fork and friends restore the
 // session's own model (source "restore", never saved here) — it then simply
 // becomes the remembered one the next time it's set or cycled.
@@ -49,9 +52,10 @@ export default function (pi: ExtensionAPI) {
 		);
 	});
 
-	// Only override the startup default; session switches manage their own model.
+	// Override the startup default AND fresh sessions (/new, /clear); session
+	// switches (/resume, /fork, /reload) manage their own model.
 	pi.on("session_start", async (event, ctx) => {
-		if (event.reason !== "startup") return;
+		if (event.reason !== "startup" && event.reason !== "new") return;
 		const saved = loadSaved();
 		if (!saved) return;
 		if (ctx.model?.id === saved.modelId && ctx.model.provider === saved.provider) return;
