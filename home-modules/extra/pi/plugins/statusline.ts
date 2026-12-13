@@ -50,10 +50,13 @@ import {
 	isStrataModel,
 	strataMem,
 	strataPrefill,
-	strataEngineState,
 	strataLive,
 	strataModel,
 	strataRoot,
+	strataSnapIdle,
+	strataSnapReading,
+	strataEffectiveEngineState,
+	strataRunLiveSet,
 	strataTelemetry,
 } from "./lib/strata.ts";
 import {
@@ -609,6 +612,16 @@ function fmtGiB(bytes: number): string {
 	return `${(bytes / 2 ** 30).toFixed(1)} GiB`;
 }
 
+// The harness streams tokens through message_update — a globalThis flag
+// (survives /reload) lets the strata line know generation is under way
+// without waiting for the telemetry poll to catch up with the engine.
+function strataGeneratingSet(on: boolean): void {
+	(globalThis as Record<string, unknown>).__piStrataGenerating = on;
+}
+function strataGenerating(): boolean {
+	return !!(globalThis as Record<string, unknown>).__piStrataGenerating;
+}
+
 const strataLine = (): string => {
 	const root = strataRoot(uiCtx?.model);
 	if (!root) return `${DIM}↳ strata${RESET}`;
@@ -623,22 +636,32 @@ const strataLine = (): string => {
 	}
 	const bits: string[] = [];
 	// Engine state, mirroring `strata monitor`: IDLE / READING / GENERATING /
-	// QUEUED (plus ERROR above when the server itself is unreachable).
-	const engineState = strataEngineState(t.data, strataLive());
-	if (engineState) {
-		const chip = engineState.toUpperCase();
+	// QUEUED, plus UNLOADED / STARTING for the lazy-load pair (plus ERROR above
+	// when the server itself is unreachable). STARTING also rides on the
+	// run-live flag: the wire can't tell a load in flight from sitting
+	// unloaded, but a live run against an unloaded model is loading.
+	const engineState = strataEffectiveEngineState(t.data, strataLive());
+	// Tokens are already streaming, so generation is under way now — don't
+	// wait for the next poll to catch up with the engine (the read→generate
+	// gap this closes is the poll's TTL).
+	const chipState = strataGenerating() && engineState ? "generating" : engineState;
+	if (chipState) {
+		const chip = chipState.toUpperCase();
 		const color =
-			engineState === "reading" || engineState === "queued"
+			chipState === "reading" || chipState === "queued" || chipState === "starting"
 				? BLUE
-				: engineState === "generating"
+				: chipState === "generating"
 					? GREEN
 					: DIM;
 		bits.push(`${BOLD}${color}${chip}${RESET}`);
 	}
 	// Prefill comes from the /metrics live view (t.data.work.requests only
 	// fills in on batch-slot engines — see lib/strata.ts). No label: the bar
-	// speaks for itself, flat blue — progress, not health.
-	const prefill = strataPrefill(strataLive());
+	// speaks for itself, flat blue — progress, not health. Gated on the chip
+	// state, not the raw cache: once tokens are streaming the generating
+	// override above hides the bar immediately, instead of leaving it up until
+	// the next poll flips the cache to "generating".
+	const prefill = chipState === "reading" ? strataPrefill(strataLive()) : null;
 	if (prefill) {
 		bits.push(`${bar(prefill.pct, () => BLUE)} ${BLUE}${Math.round(prefill.pct)}%${RESET}`);
 	}
@@ -719,6 +742,9 @@ const strataLine = (): string => {
   // (including retries and queued follow-ups).
   pi.on("agent_start", async (_event, ctx) => {
     waiting = true;
+    strataGeneratingSet(false);
+    // a run is live: its first request against an unloaded model loads it
+    strataRunLiveSet(true);
     turnStart = Date.now();
     elapsedMs = 0;
     samples = [];
@@ -739,6 +765,11 @@ const strataLine = (): string => {
 
   pi.on("agent_settled", async (_event, ctx) => {
     waiting = false;
+    strataGeneratingSet(false);
+    strataRunLiveSet(false);
+    // the run's last request is complete server-side now: snap the engine to
+    // IDLE on this render instead of waiting for the poll to catch up
+    strataSnapIdle();
     if (turnStart != null) elapsedMs = Date.now() - turnStart;
     turnStart = null;
     closeStreamingSpan();
@@ -755,6 +786,10 @@ const strataLine = (): string => {
   // estimate when the provider doesn't stream usage.
   pi.on("message_update", async (event) => {
     if (!waiting || turnStart == null) return;
+    // Tokens are streaming: the strata chip flips to GENERATING on this very
+    // render instead of waiting for the next telemetry poll (which lags the
+    // engine by up to its TTL — the read→generate gap on the status line).
+    strataGeneratingSet(true);
     const now = Date.now();
     elapsedMs = now - turnStart;
 
@@ -866,8 +901,25 @@ const strataLine = (): string => {
     syncStrataTimer();
   });
 
+  // The engine sits idle while the client runs a tool; the next streamed
+  // token flips the strata chip back to GENERATING.
+  pi.on("tool_execution_start", async () => {
+    strataGeneratingSet(false);
+    strataSnapIdle();
+  });
+
+  // The tool's result goes back to the model right after this: the next
+  // request is on its way, so the chip reads READING on this very render.
+  // The engine is guaranteed loaded here (it just streamed the tool call),
+  // so this can't conflict with the UNLOADED/STARTING pair.
+  pi.on("tool_execution_end", async () => {
+    strataSnapReading();
+  });
+
   pi.on("session_shutdown", async (_event, ctx) => {
     waiting = false;
+    strataGeneratingSet(false);
+    strataRunLiveSet(false);
     turnStart = null;
     syncTimer(ctx);
     stopPrefetch();
