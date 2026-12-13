@@ -368,13 +368,18 @@ follow, both of which fail quietly otherwise:
   it (`pi-action://node/edits/<i>`) sets `batch.editsOpen`, a batch-wide
   override of edit-row output flags (dissolved by per-row toggles or
   ctrl+o walks), and OPENING also opens the batch header — one click
-  straight to the changes. A SOLO batch (exactly ONE tool call, reasoning
-  branches or not, non-edit) also toggles that call's output when the header
-  is clicked — one click expands the block while any thought branches stay
-  collapsed (a single tool call leaves no ambiguity about which node the click
-  meant); multiple tools grow node by node, and an EDIT's output only opens via
-  the diffstat click. The diffstat is a FULL toggle: its second click
-  collapses the header it opened (a user-opened header survives). Auto-
+  straight to the changes. EDIT rows keep their diffs open by default,
+  running or settled, solo or not — and any SETTLED batch holding an edit
+  keeps its HEADER open too (batchOpen checks `editIds`; the diff is what
+  the user came to read) — so on a batch whose header is already open the
+  FIRST diffstat click closes the diffs and the second reopens them.
+  A SOLO batch (exactly ONE tool call,
+  reasoning branches or not) also toggles that call's output when the
+  header is clicked — one click expands the block while any thought
+  branches stay collapsed (a single tool call leaves no ambiguity about
+  which node the click meant); multiple tools grow node by node. The
+  diffstat is a FULL toggle: opening from it also collapses the header it
+  opened again (a user-opened header survives). Auto-
   open of the newest child's output (16-line cap) applies to EVERY running
   batch, reasoning block or not (independent of the header-CLICK rule above).
   The old solo-with-reasoning exemption from auto-open
@@ -410,8 +415,10 @@ follow, both of which fail quietly otherwise:
   (`trackGroupToolCall(id, parentId, toolName)`) and from the history scan's
   `toolCall` parts; an UNKNOWN name takes the closed path — never guess, or
   a restored row could expand a tool that was supposed to stay a glance.
-  Edits keep their own rule (only the diffstat click opens a diff),
-  and a user-opened child persists. There are NO derived
+  EDIT rows are open by default on top of these rules (via `editIds`),
+  and a settled batch holding ANY edit keeps its header open too (see
+  batchOpen) — non-edit rows in it stay glances. A user-opened child
+  persists. There are NO derived
   `collapsed`/`folded`/`latest` flags and no `effectiveExpanded` precedence
   chain — clicks flip exactly one node's flag (`pi-action://node/batch/<i>`,
   `node/tool/<id>`, `node/thought/<ts>` OSC 8 links,
