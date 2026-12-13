@@ -46,6 +46,17 @@ import {
 	type CommandcodeWindow,
 } from "./lib/commandcode.ts";
 import {
+	ensureStrataTelemetry,
+	isStrataModel,
+	strataMem,
+	strataPrefill,
+	strataEngineState,
+	strataLive,
+	strataModel,
+	strataRoot,
+	strataTelemetry,
+} from "./lib/strata.ts";
+import {
 	PIN_URL,
 	endpointFor,
 	ensureEndpointData as ensureEndpointDataLib,
@@ -138,10 +149,10 @@ function cacheHitPct(ctx: any, liveRead = 0, livePrompt = 0): number | null {
   return (read / prompt) * 100;
 }
 
-function bar(pct: number): string {
+function bar(pct: number, color: (pct: number) => string = pctColor): string {
   const filled = Math.min(BAR_WIDTH, Math.round((pct / 100) * BAR_WIDTH));
   const empty = BAR_WIDTH - filled;
-  return pctColor(pct) + "█".repeat(filled) + DIM + "░".repeat(empty) + RESET;
+  return color(pct) + "█".repeat(filled) + DIM + "░".repeat(empty) + RESET;
 }
 
 function meter(label: string, pct: number, resetSuffix = ""): string {
@@ -302,6 +313,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
           ensureEndpointData();
           ensureUsage(uiCtx);
         }
+        syncStrataTimer();
         return true;
       }
       // fallbacks for the pin URLs — normally owned by pin-provider.ts via
@@ -493,9 +505,13 @@ export default function statuslineExtension(pi: ExtensionAPI) {
                 const routed = routing(); // before the local `routing` below shadows the lib import
                 if (expanded) {
                   const model = ctx.model as { provider?: string; id?: string; baseUrl?: string } | undefined;
-                  // Gateway plans: the plan's own limit windows replace the
-                  // OpenRouter routing info — there is nothing to route.
-                  if (isOpencodeGoModel(model)) {
+                  if (isStrataModel(model)) {
+                    // Local Strata server telemetry — same click-toggle slot
+                    // the routing line occupies for other providers.
+                    const root = strataRoot(model);
+                    if (root) ensureStrataTelemetry(root, () => tui.requestRender());
+                    lines.push(truncateToWidth(linkWrap(strataLine(), ROUTING_URL), width));
+                  } else if (isOpencodeGoModel(model)) {
                     ensureUsage(ctx);
                     lines.push(
                       truncateToWidth(linkWrap(goUsageLine(), ROUTING_URL), width),
@@ -529,7 +545,31 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     setFooter(ctx, enabled);
     if (enabled) startPrefetch(ctx);
     else stopPrefetch();
+    syncStrataTimer();
     ctx.ui.notify(enabled ? "Statusline enabled" : "Default footer restored", "info");
+  };
+
+  // Strata telemetry polling: a dedicated 2s timer while the strata line is
+  // VISIBLE (footer up, model is strata, line expanded), so the prefill
+  // meter stays live even between events. The render path also kicks
+  // ensure, for the first paint after each expand.
+  let strataTimer: ReturnType<typeof setInterval> | null = null;
+  const syncStrataTimer = () => {
+    const wanted =
+      enabled && expanded && isStrataModel(uiCtx?.model) && strataRoot(uiCtx?.model) != null;
+    if (wanted && !strataTimer) {
+      strataTimer = setInterval(() => {
+        const root = strataRoot(uiCtx?.model);
+        if (!root || !isStrataModel(uiCtx?.model)) return;
+        ensureStrataTelemetry(root, () => tuiRef?.requestRender());
+      }, 2_000);
+      strataTimer.unref?.();
+      const root = strataRoot(uiCtx?.model);
+      if (root) ensureStrataTelemetry(root, () => tuiRef?.requestRender());
+    } else if (!wanted && strataTimer) {
+      clearInterval(strataTimer);
+      strataTimer = null;
+    }
   };
 
   // Second footer line: where OpenRouter is routing the current model.
@@ -562,7 +602,59 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     return bits.join(`${DIM} · ${RESET}`);
   };
 
-  // Second footer line for OpenCode Go models: the plan's three
+  // Footer line for strata models: what `strata monitor` shows, condensed —
+// server state, the prefill meter of the request being read (if any), and
+// the RAM/VRAM the engine is holding.
+function fmtGiB(bytes: number): string {
+	return `${(bytes / 2 ** 30).toFixed(1)} GiB`;
+}
+
+const strataLine = (): string => {
+	const root = strataRoot(uiCtx?.model);
+	if (!root) return `${DIM}↳ strata${RESET}`;
+	const t = strataTelemetry();
+	if (!t || t.root !== root) return `${DIM}↳ strata · …${RESET}`;
+	// A refresh must never blank the row: the last snapshot stays on screen
+	// while the next one loads (this is what stopped the every-few-seconds
+	// flicker); ERROR only when there is no snapshot to show.
+	if (!t.data) {
+		if (t.loading) return `${DIM}↳ strata · …${RESET}`;
+		return `${RED}↳ strata · ${BOLD}ERROR${RESET}`;
+	}
+	const bits: string[] = [];
+	// Engine state, mirroring `strata monitor`: IDLE / READING / GENERATING /
+	// QUEUED (plus ERROR above when the server itself is unreachable).
+	const engineState = strataEngineState(t.data, strataLive());
+	if (engineState) {
+		const chip = engineState.toUpperCase();
+		const color =
+			engineState === "reading" || engineState === "queued"
+				? BLUE
+				: engineState === "generating"
+					? GREEN
+					: DIM;
+		bits.push(`${BOLD}${color}${chip}${RESET}`);
+	}
+	// Prefill comes from the /metrics live view (t.data.work.requests only
+	// fills in on batch-slot engines — see lib/strata.ts). No label: the bar
+	// speaks for itself, flat blue — progress, not health.
+	const prefill = strataPrefill(strataLive());
+	if (prefill) {
+		bits.push(`${bar(prefill.pct, () => BLUE)} ${BLUE}${Math.round(prefill.pct)}%${RESET}`);
+	}
+	const { ram, vram, gpuUtil } = strataMem(t.data);
+	if (ram) bits.push(`${DIM}🧠 ${fmtGiB(ram.used)}/${fmtGiB(ram.total)}${RESET}`);
+	if (vram) {
+		const util = gpuUtil != null ? ` ${YELLOW}${gpuUtil}%${RESET}` : "";
+		bits.push(`${DIM}💾 ${fmtGiB(vram.used)}/${fmtGiB(vram.total)}${RESET}${util}`);
+	}
+	// the server's full model id (not the short pi-side alias) trails the line
+	const modelId = strataModel(t.data);
+	if (modelId) bits.push(`${BOLD}${PURPLE}${modelId}${RESET}`);
+	return `${DIM}↳ strata${RESET} ` + bits.join(`${DIM} · ${RESET}`);
+};
+
+// Second footer line for OpenCode Go models: the plan's three
   // dollar-metered limit windows (rolling 5h, weekly, monthly) as ctx-style
   // bars, straight from the server's quota endpoint. The whole line carries
   // the routing toggle link, so clicking it still collapses.
@@ -752,6 +844,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   // gate on their own provider id, so pointing them at another model no-ops.
   pi.on("model_select", async (_event, ctx) => {
     uiCtx = ctx;
+    syncStrataTimer();
     if (!expanded) return;
     ensureEndpointData();
     tuiRef?.requestRender();
@@ -764,11 +857,13 @@ export default function statuslineExtension(pi: ExtensionAPI) {
       // session switch with the footer already up (/new, /fork):
       // keep the prefetch warm
       startPrefetch(ctx);
+      syncStrataTimer();
       return;
     }
     enabled = true;
     setFooter(ctx, true);
     startPrefetch(ctx);
+    syncStrataTimer();
   });
 
   pi.on("session_shutdown", async (_event, ctx) => {
@@ -776,6 +871,10 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     turnStart = null;
     syncTimer(ctx);
     stopPrefetch();
+    if (strataTimer) {
+      clearInterval(strataTimer);
+      strataTimer = null;
+    }
     tuiRef = null;
   });
 }
