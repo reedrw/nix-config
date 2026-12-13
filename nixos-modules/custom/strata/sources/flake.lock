@@ -1,0 +1,28 @@
+{
+  "nodes": {
+    "root": {
+      "inputs": {
+        "strata": "strata"
+      }
+    },
+    "strata": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796505149,
+        "narHash": "sha256-SlF32byL3/v2y9EG4zlgAv9kLYD/lX5vOJbklKYkipg=",
+        "owner": "Niko1221",
+        "repo": "Strata",
+        "rev": "209be8e612f987e3f1ccb76f74e2dd16368106eb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Niko1221",
+        "repo": "Strata",
+        "rev": "209be8e612f987e3f1ccb76f74e2dd16368106eb",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
