@@ -741,15 +741,16 @@ interface TreeBatch {
 	stickyClosed?: boolean;
 	// Batch-wide edit-output override driven by the header diffstat click:
 	// true = every Edit call's output open, false = all closed, undefined =
-	// per-row defaults (auto-open newest / openTools). Dissolved by per-row
-	// toggles and ctrl+o walks.
+	// per-row defaults (auto-open newest, EDIT rows open by default /
+	// openTools). Dissolved by per-row toggles and ctrl+o walks.
 	editsOpen?: boolean;
 	// Set while the diffstat click is what opened the header, so the second
 	// diff click can collapse the whole tree back (a header the user opened
 	// themselves is left alone on diff-close).
 	editsOpenedHeader?: boolean;
 	// Live batch (more tool calls may join). Settled batches keep their state
-	// but default closed (a solo batch, one tool call, stays open).
+	// but default closed (a solo batch, one tool call, stays open — as does
+	// any batch holding a settled Edit, see batchOpen).
 	running: boolean;
 	// Index into DOTS_SPINNERS, drawn once per batch so the header spinner
 	// varies across turns (zentui-style).
@@ -1032,11 +1033,12 @@ export function closeBatch(): void {
 
 // Effective open state of a batch header: user toggle first, then the live
 // defaults (running → open unless sticky-closed; settled → open for a SOLO
-// batch of a reading tool, closed otherwise).
+// batch of a reading tool or any batch holding a settled Edit, closed
+// otherwise).
 function batchOpen(batch: TreeBatch): boolean {
 	if (batch.open !== undefined) return batch.open;
 	if (batch.running) return !batch.stickyClosed;
-	return soloBatch(batch);
+	return soloBatch(batch) || batch.ids.some((id) => groupState().editIds.has(id));
 }
 
 // Tools whose solo batch keeps the live defaults once it settles: file
@@ -1280,12 +1282,15 @@ export function groupMode(toolCallId: string | undefined | null, context?: any):
 	// when it completes.
 	// Thought branches are unaffected (depth-3 reasoning is opt-in), which
 	// leaves the call expanded next to collapsed thinking. Edits keep their
-	// own rule: only the header diffstat click starts a diff expanded.
-	const soloSettled = !batch.running && soloBatch(batch) && !s.editIds.has(toolCallId);
+	// diffs open by default too — running or settled, solo or in a batch
+	// (batchOpen keeps such a batch's header open as well): a diff is
+	// exactly what the user came to read. The header diffstat remains the
+	// batch-wide full-toggle override (uncapped).
+	const soloSettled = !batch.running && soloBatch(batch);
 	const autoOpen =
 		headerOpen &&
 		!s.closedTools.has(toolCallId) &&
-		((batch.running && newest) || soloSettled);
+		((batch.running && newest) || soloSettled || s.editIds.has(toolCallId));
 	let outputOpen = userOpen || autoOpen;
 	let cap = autoOpen && !userOpen ? LATEST_EXPANDED_LINES : undefined;
 	// The header diffstat's batch-wide edit override (set by clicking the
@@ -2401,11 +2406,11 @@ export function toggleBatch(batchIndex: number): void {
 	// which node the header click meant, so the call opens while its thought
 	// branches stay collapsed (only the header's depth-2 visibility changes
 	// for them). Multiple tools grow node by node via their own click
-	// targets. Edits are excluded regardless: their output starts expanded
-	// ONLY via the header diffstat click, the dedicated affordance for "show
-	// me what changed".
+	// targets. Edits are included: a solo edit batch keeps its diff expanded
+	// by default (see groupMode), so the header click collapses/expands the
+	// whole block like any other solo tool.
 	batch.editsOpenedHeader = undefined;
-	if (batch.ids.length === 1 && !s.editIds.has(batch.ids[0])) {
+	if (batch.ids.length === 1) {
 		const id = batch.ids[0];
 		if (batchOpen(batch)) {
 			s.openTools.add(id);

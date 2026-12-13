@@ -593,8 +593,7 @@ for (const name of ["bash", "write", "read", "edit", "ls", "find", "grep"]) {
 	closeBatch();
 	m = groupMode(`s_${name}`);
 	if (!m.headerOpen) throw new Error(`reading tool ${name} must keep its solo header open: ${JSON.stringify(m)}`);
-	// edit's output starts expanded only via the header diffstat click
-	if (name !== "edit" && (!m.outputOpen || m.cap !== 16)) {
+	if (!m.outputOpen || m.cap !== 16) {
 		throw new Error(`reading tool ${name} must keep its output open, capped: ${JSON.stringify(m)}`);
 	}
 	resetToolGroups();
@@ -1130,35 +1129,25 @@ const statRow = callOf("e1");
 if (!statRow.includes("+3") || !statRow.includes("−3")) {
 	throw new Error(`bare batch header must carry summed diffstat (+3 −3): ${JSON.stringify(statRow)}`);
 }
-// diffstat click = batch-wide edit override + opens the header itself
-// (one click straight to the changes; bash rows untouched)
-if (groupMode("e1").headerOpen) throw new Error("precondition: settled header must start closed");
+// a settled batch WITH edits keeps its header open: the diffs start expanded
+// (capped), the non-edit row stays a glance
+if (!groupMode("e1").headerOpen) throw new Error("settled edit batch must keep its header open");
+if (!groupMode("e1").outputOpen || groupMode("e1").cap !== 16) throw new Error(`settled edit must stay expanded by default: ${JSON.stringify(groupMode("e1"))}`);
+if (groupMode("b1").outputOpen) throw new Error("non-edit rows must stay glances");
+// diffstat = full-toggle override: first click closes the open diffs (the
+// open-by-default header survives), second reopens uncapped
 handleActionUrl("pi-action://node/edits/0");
-if (!groupMode("e1").headerOpen) throw new Error("diffstat click must open the header too");
-if (!groupMode("e1").outputOpen || groupMode("e1").cap !== undefined) throw new Error("diffstat click must open all edits (uncapped)");
-if (!groupMode("e2").outputOpen) throw new Error("diffstat click must open all edits");
-if (groupMode("b1").outputOpen) throw new Error("edit override must not touch non-edit rows");
+if (groupMode("e1").outputOpen || groupMode("e2").outputOpen) throw new Error("diffstat click must close the open diffs");
+if (!groupMode("e1").headerOpen) throw new Error("an open-by-default header must survive diff-close");
+handleActionUrl("pi-action://node/edits/0");
+if (!groupMode("e1").outputOpen || groupMode("e1").cap !== undefined) throw new Error("second diffstat click must reopen all edits (uncapped)");
+if (!groupMode("e2").outputOpen) throw new Error("reopen must cover every edit");
 const openEdit = plainRow(edit.renderResult({ content: [{ type: "text", text: "ok" }], details: { diff: "+one\n+two\n-old\n" } }, { expanded: false, isPartial: false }, theme, editKctx("e1", "a.ts")));
 if (!openEdit.includes("one") || !openEdit.includes("old")) throw new Error(`overridden edit row must render the diff: ${JSON.stringify(openEdit)}`);
-handleActionUrl("pi-action://node/edits/0");
-if (groupMode("e1").outputOpen || groupMode("e2").outputOpen) throw new Error("second diffstat click must close all edits");
-if (groupMode("e1").headerOpen) throw new Error("second diffstat click must collapse the tree back (header too)");
-// a header the user opened themselves survives diff-close
-resetToolGroups();
-trackGroupToolCall("mo1"); trackGroupToolCall("mo2"); closeBatch();
-handleActionUrl("pi-action://node/batch/0"); // user opens the header
-edit.renderCall({ path: "a.ts" }, theme, kctx("mo1", { args: { path: "a.ts" } }));
-edit.renderResult({ content: [{ type: "text", text: "ok" }], details: { diff: "+a\n" } }, { expanded: false, isPartial: false }, theme, kctx("mo1", { args: { path: "a.ts" } }));
-handleActionUrl("pi-action://node/edits/0");
-if (!groupMode("mo1").outputOpen) throw new Error("diffstat click must open edits");
-handleActionUrl("pi-action://node/edits/0");
-if (groupMode("mo1").outputOpen || groupMode("mo2").outputOpen) throw new Error("second diffstat click must close edits");
-if (!groupMode("mo1").headerOpen) throw new Error("a manually opened header must survive diff-close");
 // per-row toggle dissolves the override — per-row defaults take over
-handleActionUrl("pi-action://node/edits/0");
 handleActionUrl("pi-action://node/tool/e1");
-if (groupMode("e1").outputOpen) throw new Error("per-row close must stick");
-if (groupMode("e2").outputOpen) throw new Error("override must dissolve after a per-row toggle");
+if (groupMode("e1").outputOpen) throw new Error("per-row close must stick after the override dissolves");
+if (!groupMode("e2").outputOpen) throw new Error("dissolving the override must hand e2 back to its open default");
 
 // solo batch: the settled default keeps the header AND the single tool open
 // (live cap); a header click collapses both, the next expands both again
@@ -1171,20 +1160,22 @@ if (groupMode("solo1").headerOpen || groupMode("solo1").outputOpen) throw new Er
 handleActionUrl("pi-action://node/batch/0");
 if (!groupMode("solo1").headerOpen || !groupMode("solo1").outputOpen) throw new Error("solo batch click must expand the inner tool as well");
 
-// EXCEPT edits: a settled solo edit batch keeps its header open but its diff
-// does not auto-expand — only the diffstat click starts a diff expanded
+// a settled solo edit behaves like any other solo reading tool: the header
+// AND the diff stay expanded (capped); a header click collapses/expands both,
+// the diffstat is the uncapped full-toggle override from there
 resetToolGroups();
 trackGroupToolCall("se1", undefined, "edit"); closeBatch();
 edit.renderCall({ path: "a.ts" }, theme, kctx("se1", { args: { path: "a.ts" } }));
 if (!groupMode("se1").headerOpen) throw new Error("settled solo edit header must stay open");
-if (groupMode("se1").outputOpen) throw new Error("a settled edit diff must not auto-expand — only the diffstat does");
+if (!groupMode("se1").outputOpen || groupMode("se1").cap !== 16) throw new Error("settled solo edit diff must stay expanded, capped");
 handleActionUrl("pi-action://node/batch/0"); // user collapse
-if (groupMode("se1").headerOpen) throw new Error("solo edit header click must close the header");
+if (groupMode("se1").headerOpen || groupMode("se1").outputOpen) throw new Error("solo edit header click must collapse the tree");
 handleActionUrl("pi-action://node/batch/0");
-if (!groupMode("se1").headerOpen) throw new Error("solo edit header click must open the header");
-if (groupMode("se1").outputOpen) throw new Error("header click must not expand an edit — only the diffstat does");
+if (!groupMode("se1").headerOpen || !groupMode("se1").outputOpen) throw new Error("solo edit header click must re-expand header and diff");
 handleActionUrl("pi-action://node/edits/0");
-if (!groupMode("se1").outputOpen) throw new Error("diffstat click must expand the solo edit");
+if (groupMode("se1").outputOpen) throw new Error("diffstat click must close the already-open diff");
+handleActionUrl("pi-action://node/edits/0");
+if (!groupMode("se1").outputOpen || groupMode("se1").cap !== undefined) throw new Error("diffstat click must reopen the diff uncapped");
 
 // a solo batch with a reasoning block: the settled default keeps the header
 // and the single call expanded while the thought branch stays collapsed
@@ -1808,9 +1799,12 @@ if (groupMode("vfail").kind !== "child") throw new Error("tracked row must be a 
 const vCall = plainRow(edit.renderCall({ path: "a.ts" }, theme, vctx));
 if (!vCall.includes("tool call")) throw new Error("solo failed edit must host its live batch header");
 if (!vCall.includes("╰─") && !vCall.includes("├─")) throw new Error("failed edit row must carry a tree glyph");
-// a settled batch keeps hiding failed children like any other (no special case)
+// a settled NON-edit batch keeps hiding its children like any other (no
+// special case) — a batch holding an edit stays open by default, so the
+// hidden-child probe uses a fresh edit-free batch with plain bash rows
+resetToolGroups();
 trackGroupToolCall("t9"); trackGroupToolCall("vfail2"); closeBatch();
-if (plainRow(edit.renderCall({ path: "b.ts" }, theme, kctx("vfail2", { args: { path: "b.ts" } }))).length !== 0) {
+if (plainRow(bash.renderCall({ command: "true" }, theme, kctx("vfail2", { args: { command: "true" } }))).length !== 0) {
 	throw new Error("hidden child of a settled batch must render nothing");
 }
 resetToolGroups();
