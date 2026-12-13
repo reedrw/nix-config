@@ -24,6 +24,9 @@
 
   custom.strata = {
     enable = true;
+    autoStart = true;
+    lazyLoad = true;
+    idleUnloadSeconds = 600;
     modelFetch.enable = true;
     modelName = "swift-qwen4-35b-a3b-iq3_xxs";
     arch = "qwen4exp_q4_lite";
