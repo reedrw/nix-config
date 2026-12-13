@@ -10,5 +10,6 @@
     ezModules'.users.reed
     ezModules'.users.root
     ./configuration.nix
+    ./strata.nix
   ];
 }
