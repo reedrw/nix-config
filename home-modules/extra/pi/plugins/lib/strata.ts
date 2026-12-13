@@ -72,6 +72,35 @@ export function strataLive(): any | null {
 	return telemetryCache()?.live ?? null;
 }
 
+// Snap the cached live view to idle when pi knows the engine is idle without
+// waiting for a poll: at run settle (or when a tool takes over) the run's
+// request is complete server-side and the engine stays idle until the next
+// one, so the chip can flip to IDLE on this very render instead of lingering
+// on GENERATING until the next poll catches up. The next poll overwrites the
+// snap with the authoritative value.
+export function strataSnapIdle(): void {
+	const c = telemetryCache();
+	if (c?.live) c.live = { ...c.live, state: "idle", queued: 0 };
+}
+
+// The mirror of strataSnapIdle for the moment the next request is known to
+// be on its way (a tool finished; its result goes back to the model right
+// after): snap the chip to READING immediately, bar and all. The bar is
+// faked at 0% against the last request's prompt totals — the next prompt is
+// about that size — until the poll brings the real numbers.
+export function strataSnapReading(): void {
+	const c = telemetryCache();
+	if (!c?.live) return;
+	const live = c.live;
+	const total =
+		typeof live.prompt_total === "number" && live.prompt_total > 0
+			? live.prompt_total
+			: typeof live.prompt_tokens === "number"
+				? live.prompt_tokens
+				: null;
+	c.live = { ...live, state: "reading", queued: 0, prompt_read: 0, prompt_total: total };
+}
+
 function getJson(root: string, path: string, signal: AbortSignal): Promise<any> {
 	return fetch(`${root}${path}`, { signal }).then(async (res) => {
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -128,18 +157,58 @@ export function strataPrefill(live: any): { pct: number; read: number; total: nu
 }
 
 // The engine's state, mirroring what `strata monitor` shows: IDLE, READING
-// (prefill), GENERATING, QUEUED (requests waiting for a slot). The caller
-// renders ERROR itself when the server is unreachable (no snapshot at all).
+// (prefill), GENERATING, QUEUED (requests waiting for a slot) — plus the
+// lazy-load pair: UNLOADED (the model is not resident) and STARTING (a load
+// is in flight). The /metrics live view says "unloaded" both while the model
+// sits unloaded and while the engine boots, so the two are told apart by
+// requests waiting on the engine (queued/active — a load only happens because
+// a request asked for it). The caller renders ERROR itself when the server is
+// unreachable (no snapshot at all).
 export function strataEngineState(
 	data: any,
 	live: any,
-): "idle" | "reading" | "generating" | "queued" | null {
+): "idle" | "reading" | "generating" | "queued" | "unloaded" | "starting" | null {
 	const state = live?.state;
 	if (state === "reading") return "reading";
 	if (state === "generating") return "generating";
+	if (state === "unloaded") {
+		const queued = data?.work?.queued;
+		const active = data?.work?.active;
+		const liveQueued = live?.queued;
+		const waiting =
+			(typeof queued === "number" && queued > 0) ||
+			(typeof active === "number" && active > 0) ||
+			(typeof liveQueued === "number" && liveQueued > 0);
+		return waiting ? "starting" : "unloaded";
+	}
 	const queued = data?.work?.queued;
 	if (typeof queued === "number" && queued > 0) return "queued";
 	return "idle";
+}
+
+// ── asserting an in-flight lazy load ─────────────────────────────
+//
+// The queue-count heuristic above only catches a load while requests wait on
+// the engine's fifo, which for a lone pi request is a microsecond window: the
+// server drops its queue count the moment the loading thread takes the fifo,
+// so a model loading looks exactly like sitting unloaded on the wire
+// (busy=false, queued=0, loaded=false — terminal/serve/server.py load()).
+// The load itself need not be guessed at, though: every generation request
+// against an unloaded model loads it. So while a pi run is live
+// (agent_start..agent_settled), an "unloaded" reading means the run's next
+// request is loading or about to — assert STARTING locally. No false
+// positive: a resident model never reads "unloaded".
+export function strataRunLiveSet(on: boolean): void {
+	gt_.__piStrataRunLive = on;
+}
+
+export function strataEffectiveEngineState(
+	data: any,
+	live: any,
+): "idle" | "reading" | "generating" | "queued" | "unloaded" | "starting" | null {
+	const state = strataEngineState(data, live);
+	if (state === "unloaded" && gt_.__piStrataRunLive === true) return "starting";
+	return state;
 }
 
 // The full model id the SERVER reports (e.g. "swift-qwen4-35b-a3b-iq3_xxs") —

@@ -17,9 +17,13 @@ import { spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	STRATA_UNIT,
+	ensureStrataTelemetry,
 	isStrataModel,
+	strataEffectiveEngineState,
+	strataLive,
 	strataReachableCached,
 	strataRoot,
+	strataTelemetry,
 	strataUnitAvailable,
 	strataUnitState,
 	type StrataModelLike,
@@ -165,6 +169,111 @@ function truncate(line: string): string {
 	return line.length > 200 ? line.slice(0, 197) + "…" : line;
 }
 
+// ── lazy-load journal watch ─────────────────────────────────
+//
+// With lazyLoad + idle-unload the server runs while the model does not: a
+// prompt flips the engine into STARTING (a minute or two of load), then the
+// model is resident again. When the statusline's state reads STARTING, this
+// watcher streams the unit journal into a widget above the editor — the same
+// view the manual start flow uses — and retires it once the load settles.
+// -n 0 again: only lines from THIS load onward, never a previous attempt's.
+
+const LOAD_CHECK_MS = 3_000;
+const LOAD_WIDGET = "strata-load";
+const LOAD_WIDGET_LINES = 12;
+
+interface LoadWatch {
+	root: string;
+	ctx: any;
+	journal: ReturnType<typeof spawn> | null;
+	lines: string[];
+}
+
+function loadWatch(): LoadWatch | null {
+	return (gt.__piStrataLoad as LoadWatch | undefined) ?? null;
+}
+
+function setLoadWatch(w: LoadWatch | null): void {
+	gt.__piStrataLoad = w ?? undefined;
+}
+
+function stopLoadWatch(): void {
+	const w = loadWatch();
+	if (!w) return;
+	w.journal?.kill();
+	try {
+		w.ctx?.ui?.setWidget(LOAD_WIDGET, undefined);
+	} catch {
+		// the session went away; nothing to clean up
+	}
+	setLoadWatch(null);
+}
+
+function startLoadWatch(root: string, ctx: any): void {
+	const w: LoadWatch = { root, ctx, journal: null, lines: [] };
+	setLoadWatch(w);
+	const show = () => {
+		try {
+			w.ctx?.ui?.setWidget(LOAD_WIDGET, w.lines.map((l) => truncate(l)));
+		} catch {
+			stopLoadWatch();
+		}
+	};
+	try {
+		const journal = spawn("journalctl", ["-u", STRATA_UNIT, "-f", "-n", "0", "-o", "cat", "--no-pager"], {
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		w.journal = journal;
+		let buf = "";
+		journal.stdout!.on("data", (chunk: Buffer) => {
+			if (loadWatch() !== w) return;
+			buf += chunk.toString();
+			let nl: number;
+			while ((nl = buf.indexOf("\n")) !== -1) {
+				const line = buf.slice(0, nl);
+				buf = buf.slice(nl + 1);
+				if (line.trim() === "") continue;
+				w.lines.push(line);
+				if (w.lines.length > LOAD_WIDGET_LINES) w.lines = w.lines.slice(w.lines.length - LOAD_WIDGET_LINES);
+				show();
+			}
+		});
+		journal.on("error", () => {
+			// journal unreadable here — the statusline chip still tracks the state
+		});
+	} catch {
+		// no journal streaming; the chip alone still tells the story
+	}
+}
+
+// One global watcher (globalThis: /reload keeps it, and every extension
+// instance shares the state). It piggybacks the statusline's telemetry cache
+// — ensureStrataTelemetry skips a fresh cache, so the fetch rate is bounded
+// by the TTL either way — and only acts while the strata model is current.
+function ensureLoadWatcher(): void {
+	if (gt.__piStrataLoadWatcher) return;
+	gt.__piStrataLoadWatcher = true;
+	const timer = setInterval(() => {
+		const root = gt.__piStrataRoot as string | undefined;
+		const ctx = gt.__piStrataCtx as any;
+		if (!root || !ctx?.hasUI || activeFlow()) return;
+		ensureStrataTelemetry(root, () => {});
+		const t = strataTelemetry();
+		if (!t || t.root !== root || !t.data) {
+			stopLoadWatch();
+			return;
+		}
+		const state = strataEffectiveEngineState(t.data, strataLive());
+		const w = loadWatch();
+		if (state === "starting") {
+			if (!w) startLoadWatch(root, ctx);
+		} else if (w) {
+			stopLoadWatch();
+		}
+	}, LOAD_CHECK_MS);
+	(timer as any).unref?.();
+}
+
 export default function strataExtension(pi: ExtensionAPI) {
 	pi.on("input", async (event: any, ctx: any) => {
 		// Never re-gate the prompt we deliver ourselves after a start.
@@ -176,6 +285,11 @@ export default function strataExtension(pi: ExtensionAPI) {
 		if (!isStrataModel(model)) return { action: "continue" };
 		const root = strataRoot(model);
 		if (!root) return { action: "continue" };
+
+		// Track the current strata session for the lazy-load journal watcher.
+		gt.__piStrataRoot = root;
+		gt.__piStrataCtx = ctx;
+		ensureLoadWatcher();
 
 		if (await strataReachableCached(root)) return { action: "continue" };
 
