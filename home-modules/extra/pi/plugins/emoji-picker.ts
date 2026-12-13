@@ -2,7 +2,10 @@
 //
 // Typing ":" pops a fuzzy emoji search above the editor (a widget, the same
 // slot pi renders extension widgets in — aboveEditor). Typing filters live;
-// the search text stays in the editor. While the popup is open, Tab and Enter
+// the search text stays in the editor. Results are ordered by most frequently
+// picked (counts persist across restarts in extension-data/);
+// ties and never-picked emojis keep emojilib's canonical order. While the
+// popup is open, Tab and Enter
 // replace ":query" with the selected emoji (without submitting the message —
 // the key is consumed before the editor sees it), Escape dismisses, and
 // arrows up/down move the selection through ALL results, scrolling a
@@ -35,6 +38,9 @@ const EMOJI_URL = "https://unpkg.com/emojilib@latest/dist/emoji-en-US.json";
 // Under the pi agent dir (honors its env overrides; persisted with ~/.pi on
 // impermanence setups — ~/.cache is not).
 const CACHE_PATH = join(getAgentDir(), "cache", "emoji-picker.json");
+// Pick frequencies are user state, not cache: they live with the other
+// extension state under extension-data/.
+const FREQ_PATH = join(getAgentDir(), "extension-data", "emoji-picker-freq.json");
 const MAX_ROWS = 7;
 const WIDGET_KEY = "emoji-picker";
 
@@ -51,11 +57,17 @@ interface EmojiCache {
 	data: EmojiEntry[];
 }
 
-// The dataset must survive /reload and session re-binds (module instances are
-// per-bind; globalThis is shared — see the pi-ui skill).
+// The dataset and pick frequencies must survive /reload and session re-binds
+// (module instances are per-bind; globalThis is shared — see the pi-ui skill).
+interface FreqStore {
+	counts: Map<string, number>;
+	loaded: boolean;
+}
+
 const store = globalThis as typeof globalThis & {
 	__piEmojiPickerData?: EmojiEntry[];
 	__piEmojiPickerFetching?: boolean;
+	__piEmojiPickerFreq?: FreqStore;
 };
 
 // ── Editor access ────────────────────────────────────────────────────────────
@@ -167,15 +179,56 @@ async function refreshData(): Promise<void> {
 
 // ── Matching ─────────────────────────────────────────────────────────────────
 
+function freqStore(): FreqStore {
+	return (store.__piEmojiPickerFreq ??= { counts: new Map(), loaded: false });
+}
+
+function loadFreq(): void {
+	const s = freqStore();
+	if (s.loaded) return;
+	s.loaded = true;
+	try {
+		const parsed = JSON.parse(readFileSync(FREQ_PATH, "utf8")) as {
+			version?: number;
+			counts?: Record<string, number>;
+		};
+		if (parsed.version === 1 && parsed.counts && typeof parsed.counts === "object") {
+			for (const [emoji, count] of Object.entries(parsed.counts)) {
+				if (typeof count === "number" && count > 0) s.counts.set(emoji, count);
+			}
+		}
+	} catch {
+		// Missing or corrupt: start from zero.
+	}
+}
+
+function saveFreq(): void {
+	const s = freqStore();
+	try {
+		mkdirSync(dirname(FREQ_PATH), { recursive: true });
+		writeFileSync(FREQ_PATH, JSON.stringify({ version: 1, counts: Object.fromEntries(s.counts) }));
+	} catch {
+		// Best-effort; sorting just degrades to dataset order without it.
+	}
+}
+
+function noteEmojiUse(emoji: string): void {
+	loadFreq();
+	const s = freqStore();
+	s.counts.set(emoji, (s.counts.get(emoji) ?? 0) + 1);
+	saveFreq();
+}
+
 // wofi-emoji feeds wofi one "emoji name keywords…" line per emoji and lets
 // its dmenu filter do case-insensitive substring matching, preserving
 // dataset order — and the dataset is emojilib's canonical, category-grouped
 // order. Same here: every query token must appear as a substring of the
 // entry's search string (name + keywords, lowercased, underscores → spaces);
-// matches keep emojilib order, no scoring. So "smile" lists the smileys in
-// familiar picker order instead of ranking an obscure exact-keyword match
-// above them. Query tokens also fold underscores to spaces, so typing
-// "grinning_face" matches the same way the dataset side does.
+// matches are then ordered by pick frequency (most picked first), with ties
+// and never-picked emojis keeping emojilib order via a stable sort. So "smile"
+// lists the smileys you actually use at the top instead of ranking an obscure
+// exact-keyword match above them. Query tokens also fold underscores to
+// spaces, so typing "grinning_face" matches the same way the dataset side does.
 function queryTokens(query: string): string[] {
 	return query
 		.split(/[\s/]+/)
@@ -184,15 +237,26 @@ function queryTokens(query: string): string[] {
 }
 
 // The FULL match list — the popup scrolls it; no MAX_ROWS cap here.
-function searchEntries(entries: EmojiEntry[], query: string): EmojiEntry[] {
-	if (query === "") return entries;
-	const tokens = queryTokens(query);
-	if (tokens.length === 0) return entries;
-	const out: EmojiEntry[] = [];
-	for (const entry of entries) {
-		if (tokens.every((t) => entry[2].includes(t))) out.push(entry);
+export function searchEntries(entries: EmojiEntry[], query: string): EmojiEntry[] {
+	let out: EmojiEntry[];
+	if (query === "") {
+		out = entries;
+	} else {
+		const tokens = queryTokens(query);
+		if (tokens.length === 0) {
+			out = entries;
+		} else {
+			out = [];
+			for (const entry of entries) {
+				if (tokens.every((t) => entry[2].includes(t))) out.push(entry);
+			}
+		}
 	}
-	return out;
+	// Frequency ordering (stable: equal/zero counts keep dataset order).
+	// Copy first — an empty query returns the caller's array as-is.
+	loadFreq();
+	const counts = freqStore().counts;
+	return [...out].sort((a, b) => (counts.get(b[0]) ?? 0) - (counts.get(a[0]) ?? 0));
 }
 
 // ── Popup state & widget ─────────────────────────────────────────────────────
@@ -397,6 +461,7 @@ function applySelection(editor: EditorLike): void {
 	editor.setText(lines.join("\n"));
 	// setText leaves the cursor at end-of-text; restore it just past the emoji.
 	setCursor(editor, cursor.line, state.startCol + entry[0].length);
+	noteEmojiUse(entry[0]);
 }
 
 // ── Key handling ─────────────────────────────────────────────────────────────
