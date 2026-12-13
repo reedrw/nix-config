@@ -60,6 +60,10 @@ let
     ) {
         exe = lib.getExe cfg.enginePackage;
         inherit (cfg) args;
+        # Server-side settings the engine binary knows nothing about: they
+        # go in as config keys, not args (args are forwarded to the engine).
+        lazy_load = if cfg.lazyLoad then true else null;
+        idle_unload_s = cfg.idleUnloadSeconds;
         # The Terminal resolves data/, serve/ and tools/ relative to its own
         # files; this is where it keeps them.
         cwd = "${cfg.package}/share/strata";
@@ -129,6 +133,23 @@ in
       description = lib.mdDoc ''
         Whether the service starts at boot. Off by default: the engine holds
         the GPU's expert cache for as long as it runs.
+      '';
+    };
+
+    lazyLoad = lib.mkEnableOption ''
+      starting the API with the model unloaded: the engine and the vision
+      encoder start with the first request (the server's `lazy_load` config
+      key; a CLI flag would reach the engine, which does not know it)
+    '';
+
+    idleUnloadSeconds = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = null;
+      example = 600;
+      description = lib.mdDoc ''
+        Unload the model after this many seconds without requests (the
+        server's `idle_unload_s` config key); the next request loads it
+        again. Null never unloads.
       '';
     };
 
