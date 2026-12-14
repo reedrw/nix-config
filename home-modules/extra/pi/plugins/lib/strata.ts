@@ -202,6 +202,10 @@ export function strataRunLiveSet(on: boolean): void {
 	gt_.__piStrataRunLive = on;
 }
 
+export function strataRunLive(): boolean {
+	return gt_.__piStrataRunLive === true;
+}
+
 export function strataEffectiveEngineState(
 	data: any,
 	live: any,
