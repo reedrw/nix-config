@@ -2,6 +2,7 @@
   pkgs,
   lib,
   config,
+  hosts,
   ...
 }:
 let
@@ -244,8 +245,8 @@ let
   piSettings = {
     # Pi's version, not Pi-Bolt's: the changelog shown is Pi's.
     lastChangelogVersion = pkgs.pi-bolt.piVersion;
-    defaultProvider = "commandcode";
-    defaultModel = "z-ai/glm-5.3-flash";
+    defaultProvider = "strata";
+    defaultModel = "qwen4-35b-a3b";
     defaultThinkingLevel = "high";
     theme = "stylix";
     tuiMode = "fullscreen";
@@ -341,6 +342,51 @@ in
           workflow = "none";
         };
       };
+
+      ".pi/agent/models.json" = {
+        force = true;
+        source = jsonFormat.generate "pi-models.json" {
+          providers.strata = {
+            baseUrl = let
+              getBaseUrl = hostName: port: "http://${hostName}:${port}/v1";
+              inherit (hosts.nixos-desktop.config.networking) hostName;
+              port = toString hosts.nixos-desktop.config.custom.strata.port;
+            in getBaseUrl hostName port;
+            api = "openai-completions";
+            apiKey = "strata";
+            models = [
+              {
+                id = "qwen4-35b-a3b";
+                name = "Qwen4 35B A3B";
+                reasoning = true;
+                thinkingLevelMap = {
+                  off = "off";
+                  minimal = "low";
+                  low = "low";
+                  medium = "high";
+                  high = "high";
+                  xhigh = "xhigh";
+                  max = "xhigh";
+                };
+                input = [ "text" "image" ];
+                contextWindow = 262144;
+                maxTokens = 32768;
+                cost = {
+                  input = 0;
+                  output = 0;
+                  cacheRead = 0;
+                  cacheWrite = 0;
+                };
+                compat = {
+                  supportsStore = false;
+                  supportsDeveloperRole = false;
+                };
+              }
+            ];
+          };
+        };
+      };
+
       ".pi/agent/keybindings.json" = {
         force = true;
         # User bindings replace an action's defaults entirely. Only actions
