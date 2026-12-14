@@ -27,6 +27,12 @@
     autoStart = true;
     lazyLoad = true;
     idleUnloadSeconds = 600;
+    port = 8989;
+    # Off loopback so other tailnet nodes can reach it (the laptop's pi points
+    # at it over tailscale). Strata answers any key when none is set, so this
+    # exposes the API to anything the firewall lets in on 8989.
+    host = "0.0.0.0";
+    openFirewall = true;
     modelFetch.enable = true;
     modelName = "swift-qwen4-35b-a3b-iq3_xxs";
     arch = "qwen4exp_q4_lite";
