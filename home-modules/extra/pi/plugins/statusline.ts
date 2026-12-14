@@ -56,6 +56,7 @@ import {
 	strataSnapIdle,
 	strataSnapReading,
 	strataEffectiveEngineState,
+	strataRunLive,
 	strataRunLiveSet,
 	strataTelemetry,
 } from "./lib/strata.ts";
@@ -645,14 +646,20 @@ const strataLine = (): string => {
 	// wait for the next poll to catch up with the engine (the read→generate
 	// gap this closes is the poll's TTL).
 	const chipState = strataGenerating() && engineState ? "generating" : engineState;
+	// Only color the live telemetry while THIS pi instance has a run in flight
+	// (agent_start..agent_settled) — the only window where the server's state
+	// can be its own request. Outside that, the chip reflects whatever traffic
+	// the server happens to see (other clients, idle residue), so it renders
+	// dim instead of colored. The rest of the line stays informational.
+	const live = strataRunLive();
 	if (chipState) {
 		const chip = chipState.toUpperCase();
 		const color =
-			chipState === "reading" || chipState === "queued" || chipState === "starting"
-				? BLUE
+			!live || chipState === "idle" || chipState === "unloaded"
+				? DIM
 				: chipState === "generating"
 					? GREEN
-					: DIM;
+					: BLUE;
 		bits.push(`${BOLD}${color}${chip}${RESET}`);
 	}
 	// Prefill comes from the /metrics live view (t.data.work.requests only
@@ -660,8 +667,10 @@ const strataLine = (): string => {
 	// speaks for itself, flat blue — progress, not health. Gated on the chip
 	// state, not the raw cache: once tokens are streaming the generating
 	// override above hides the bar immediately, instead of leaving it up until
-	// the next poll flips the cache to "generating".
-	const prefill = chipState === "reading" ? strataPrefill(strataLive()) : null;
+	// the next poll flips the cache to "generating". Shown only for THIS
+	// pi's request: another client's prefill would just be noise (the dim
+	// chip still says READING).
+	const prefill = live && chipState === "reading" ? strataPrefill(strataLive()) : null;
 	if (prefill) {
 		bits.push(`${bar(prefill.pct, () => BLUE)} ${BLUE}${Math.round(prefill.pct)}%${RESET}`);
 	}
