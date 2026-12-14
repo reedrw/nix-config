@@ -194,6 +194,12 @@ in
       description = lib.mdDoc "Port of the OpenAI (`/v1`) and Anthropic (`/v1/messages`) APIs.";
     };
 
+    openFirewall = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = lib.mdDoc "Whether to open the Strata port in the firewall.";
+    };
+
     modelName = lib.mkOption {
       type = lib.types.str;
       example = "swift-qwen4-35b-a3b-iq3_xxs";
@@ -349,6 +355,10 @@ in
     environment.sessionVariables = {
       STRATA_URL = "http://127.0.0.1:${toString cfg.port}";
     };
+
+    networking.firewall.allowedTCPPorts = lib.optionals cfg.openFirewall [
+      cfg.port
+    ];
 
     assertions = [
       {
