@@ -1,4 +1,4 @@
-{ util, rootAbsolute, inputs, pkgs, config, lib, ... }:
+{ util, rootAbsolute, inputs, pkgs, config, lib, self, ... }:
 
 {
   # inherit (nixpkgs-options) nixpkgs;
@@ -13,6 +13,7 @@
   # nixpkgs overlays and configuration.
   _module.args = {
     rootAbsolute = util.rootAbsolute' config.networking.hostName;
+    hosts = self.nixosConfigurations;
   };
 
   environment.etc = lib.mapAttrs' (n: v:
