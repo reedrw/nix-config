@@ -302,7 +302,11 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   // arrive as OSC 8 pi-action links resolved by the custom-ui suite's
   // openUrl patch (fullscreen only); the handler is registered on the lib's
   // globalThis registry so it survives /reload as long as the URL is ours.
-  let expanded = false;
+  // The default follows the model: a strata model gets its telemetry line
+  // EXPANDED out of the box; an explicit click wins over the default until
+  // the user toggles again.
+  let expandedOverride: boolean | null = null;
+  const isExpanded = () => expandedOverride ?? isStrataModel(uiCtx?.model);
 
   const ensureEndpointData = () => ensureEndpointDataLib(uiCtx?.model, () => tuiRef?.requestRender());
 
@@ -312,8 +316,8 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   registerActionUrlHandler(
     (url) => {
       if (url === ROUTING_URL) {
-        expanded = !expanded;
-        if (expanded) {
+        expandedOverride = !isExpanded();
+        if (expandedOverride) {
           ensureEndpointData();
           ensureUsage(uiCtx);
         }
@@ -323,7 +327,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
       // fallbacks for the pin URLs — normally owned by pin-provider.ts via
       // the lib (its handler usually claims them first)
       if (url === PIN_URL) {
-        expanded = true;
+        expandedOverride = true;
         ensureEndpointData();
         ensureUsage(uiCtx);
         void openPinDialog(uiCtx, { onRequestRender: () => tuiRef?.requestRender() });
@@ -507,7 +511,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
                 const body = truncateToWidth(parts.join(`${DIM}  |  ${RESET}`), width);
                 const lines = [body];
                 const routed = routing(); // before the local `routing` below shadows the lib import
-                if (expanded) {
+                if (isExpanded()) {
                   const model = ctx.model as { provider?: string; id?: string; baseUrl?: string } | undefined;
                   if (isStrataModel(model)) {
                     // Local Strata server telemetry — same click-toggle slot
@@ -560,7 +564,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   let strataTimer: ReturnType<typeof setInterval> | null = null;
   const syncStrataTimer = () => {
     const wanted =
-      enabled && expanded && isStrataModel(uiCtx?.model) && strataRoot(uiCtx?.model) != null;
+      enabled && isExpanded() && isStrataModel(uiCtx?.model) && strataRoot(uiCtx?.model) != null;
     if (wanted && !strataTimer) {
       strataTimer = setInterval(() => {
         const root = strataRoot(uiCtx?.model);
@@ -873,7 +877,7 @@ const strataLine = (): string => {
   pi.on("message_end", async () => {
     liveRead = 0;
     livePrompt = 0;
-    if (expanded) ensureUsage(uiCtx);
+    if (isExpanded()) ensureUsage(uiCtx);
     tuiRef?.requestRender();
   });
 
@@ -889,7 +893,7 @@ const strataLine = (): string => {
   pi.on("model_select", async (_event, ctx) => {
     uiCtx = ctx;
     syncStrataTimer();
-    if (!expanded) return;
+    if (!isExpanded()) return;
     ensureEndpointData();
     tuiRef?.requestRender();
   });
