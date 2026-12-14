@@ -99,10 +99,15 @@ async function startStrata(
 	setActiveFlow(flow);
 
 	const showLines = (lines: string[]) => {
-		ctx.ui.setWidget(
-			"strata-start",
-			lines.map((l) => truncate(l)),
-		);
+		try {
+			ctx.ui.setWidget(
+				"strata-start",
+				lines.map((l) => truncate(l)),
+			);
+		} catch {
+			// the session was replaced mid-start (stale ctx): no UI left to draw
+			finish(flow);
+		}
 	};
 	showLines(["strata: starting (sudo may ask for your password)…"]);
 
@@ -154,19 +159,40 @@ async function startStrata(
 	await waitForServer(
 		flow,
 		() => {
-			ctx.ui.setWidget("strata-start", undefined);
-			ctx.ui.notify("strata server is up", "info");
-			deliver();
+			try {
+				ctx.ui.setWidget("strata-start", undefined);
+				ctx.ui.notify("strata server is up", "info");
+				deliver();
+			} catch {
+				// the session was replaced while the server was starting: the
+				// prompt has nothing left to be delivered to
+			}
 		},
 		(why) => {
-			ctx.ui.setWidget("strata-start", undefined);
-			ctx.ui.notify(`strata start abandoned: ${why}`, "error");
+			try {
+				ctx.ui.setWidget("strata-start", undefined);
+				ctx.ui.notify(`strata start abandoned: ${why}`, "error");
+			} catch {
+				// the session is gone; nothing left to tell
+			}
 		},
 	);
 }
 
 function truncate(line: string): string {
 	return line.length > 200 ? line.slice(0, 197) + "…" : line;
+}
+
+// A ctx captured across a session replacement or reload is STALE and throws
+// on any member access — including the hasUI probe — which inside a timer
+// callback takes the whole process down (uncaughtException). Probe through
+// this instead: stale → false, and callers treat it as "no live session".
+function hasUI(ctx: any): boolean {
+	try {
+		return !!ctx?.hasUI;
+	} catch {
+		return false;
+	}
 }
 
 // ── lazy-load journal watch ─────────────────────────────────
@@ -256,7 +282,7 @@ function ensureLoadWatcher(): void {
 	const timer = setInterval(() => {
 		const root = gt.__piStrataRoot as string | undefined;
 		const ctx = gt.__piStrataCtx as any;
-		if (!root || !ctx?.hasUI || activeFlow()) return;
+		if (!root || !hasUI(ctx) || activeFlow()) return;
 		ensureStrataTelemetry(root, () => {});
 		const t = strataTelemetry();
 		if (!t || t.root !== root || !t.data) {
@@ -275,6 +301,12 @@ function ensureLoadWatcher(): void {
 }
 
 export default function strataExtension(pi: ExtensionAPI) {
+	// Keep the watcher's captured ctx fresh across /reload and session
+	// replacement — the stale one throws on any member access (see hasUI()).
+	pi.on("session_start", (_event, ctx) => {
+		gt.__piStrataCtx = ctx;
+	});
+
 	pi.on("input", async (event: any, ctx: any) => {
 		// Never re-gate the prompt we deliver ourselves after a start.
 		if (event.source === "extension") return { action: "continue" };
@@ -297,7 +329,9 @@ export default function strataExtension(pi: ExtensionAPI) {
 		if (!strataUnitAvailable()) return { action: "continue" };
 		if (activeFlow()) return { action: "continue" };
 
-		if (!ctx.hasUI) return { action: "continue" };
+		// A reload landing during the await above can leave ctx stale; the
+		// safe probe degrades to "pass the prompt through" instead of crashing.
+		if (!hasUI(ctx)) return { action: "continue" };
 		const start = await ctx.ui.confirm(
 			"Strata server is not running",
 			"Start the strata server? (the model takes a few minutes to load)",
