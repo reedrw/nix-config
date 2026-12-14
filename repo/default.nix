@@ -1,4 +1,4 @@
-{ config, inputs, nixConfig, ... }:
+{ config, inputs, self, nixConfig, ... }:
 
 let
   versionSuffix = "${builtins.substring 0 8 (inputs.self.lastModifiedDate or inputs.self.lastModified)
@@ -48,7 +48,7 @@ in
     inherit root;
 
     globalArgs = {
-      inherit inputs util;
+      inherit inputs util self;
     };
 
     home.users = lib.genAttrs [

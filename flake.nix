@@ -86,6 +86,9 @@ let self = {
       ];
 
       systems = [ "x86_64-linux" ];
-      _module.args = { inherit (self) nixConfig; };
+      _module.args = {
+        inherit self;
+        inherit (self) nixConfig;
+      };
     };
 }; in self
