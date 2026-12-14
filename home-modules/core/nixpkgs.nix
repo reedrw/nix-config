@@ -1,4 +1,4 @@
-{ osConfig, lib, util, rootAbsolute, ... }:
+{ osConfig, lib, util, rootAbsolute, self, ... }:
 
 {
 
@@ -6,6 +6,7 @@
   # nixpkgs overlays and configuration.
   _module.args = {
     rootAbsolute = util.rootAbsolute' osConfig.networking.hostName;
+    hosts = self.nixosConfigurations;
   };
 
   nix = {
