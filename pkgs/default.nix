@@ -11,6 +11,8 @@ let
     pi-bolt = pkgs.callPackage ./pi-bolt { };
     unscene = self.callPackage ./unscene { };
     update-all = pkgs.callPackage ./update-all { };
+    wheelwizard-unwrapped = pkgs.callPackage ./wheelwizard/unwrapped.nix { };
+    wheelwizard = pkgs.callPackage ./wheelwizard { };
     why-diff = pkgs.callPackage ./why-diff { };
     xdcc-dl = pkgs.callPackage ./xdcc-dl { };
     xdcc-tar = pkgs.callPackage ./xdcc-tar { };
