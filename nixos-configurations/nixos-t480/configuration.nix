@@ -85,5 +85,7 @@
 
   environment.systemPackages = with pkgs; [ acpi ];
 
+  boot.initrd.luks.devices."enc".crypttabExtraOpts = [ "tries=0" ];
+
   system.stateVersion = "21.05";
 }

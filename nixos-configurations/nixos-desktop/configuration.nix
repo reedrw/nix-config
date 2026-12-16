@@ -65,12 +65,14 @@
     allowedUsers = [ "reed" ];
   };
 
-  boot.loader = {
-    systemd-boot.memtest86.enable = true;
-    timeout = 1;
+  boot = {
+    loader = {
+      systemd-boot.memtest86.enable = true;
+      timeout = 1;
+    };
+    extraModprobeConfig = "options mt7921e disable_aspm=1";
+    initrd.luks.devices."enc".crypttabExtraOpts = [ "tries=0" ];
   };
-
-  boot.extraModprobeConfig = "options mt7921e disable_aspm=1";
   networking.networkmanager.wifi.powersave = false;
 
   time.timeZone = "America/New_York";
