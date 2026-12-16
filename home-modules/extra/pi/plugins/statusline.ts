@@ -31,7 +31,7 @@
 import { execFileSync } from "node:child_process";
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { linkWrap, registerActionUrlHandler } from "./lib/custom-ui.ts";
 import {
 	ensureOpencodeUsage,
@@ -86,6 +86,73 @@ const PURPLE = "\x1b[35m";
 const BLUE = "\x1b[34m";
 
 const TICK_MS = 120;
+
+const SEP_FULL = `${DIM}  |  ${RESET}`;
+const SEP_COMPACT = `${DIM} | ${RESET}`;
+
+// Fit the status line by degrading chips, one step at a time in
+// DEGRADE_ORDER — the least informative chips give way first. A chip's last
+// variant may be null: hidden entirely, which is preferred over squeezing
+// the text together (no space between emoji and number). The final
+// truncateToWidth is only a safety net.
+const DEGRADE_ORDER = ["cache", "spend", "tok", "ctx", "repo", "model"];
+
+// strata telemetry line: prefill bar gives way first, engine state last;
+// VRAM hides before RAM (RAM is the higher-priority memory readout)
+const STRATA_DEGRADE_ORDER = [
+  "strata-prefill",
+  "strata-vram",
+  "strata-ram",
+  "strata-model",
+  "strata-state",
+];
+
+type Chip = { tag: string; v: (string | null)[]; noSep?: boolean };
+
+function fitChips(chips: Chip[], width: number, order: string[] = DEGRADE_ORDER): string {
+  if (chips.length === 0) return "";
+  const byTag = new Map(chips.map((c) => [c.tag, c]));
+  const lv = new Map<string, number>(chips.map((c) => [c.tag, 0]));
+  const cur = (c: Chip) => c.v[lv.get(c.tag)!];
+  // noSep chips (a chip that belongs to the one before it, e.g. strata's
+  // prefill meter next to the engine state) join with a plain space
+  const joinChips = (list: Chip[], sep: string) => {
+    let out = "";
+    let first = true;
+    for (const c of list) {
+      const s = cur(c);
+      if (s == null) continue;
+      if (!first) out += c.noSep ? " " : sep;
+      out += s;
+      first = false;
+    }
+    return out;
+  };
+  const widthOf = (list: Chip[], sep: string) => visibleWidth(joinChips(list, sep));
+  // one chip-step per width check, highest priority first
+  let changed = true;
+  while (changed && widthOf(chips, SEP_COMPACT) > width) {
+    changed = false;
+    for (const tag of order) {
+      const c = byTag.get(tag);
+      const i = lv.get(tag)!;
+      if (c && i < c.v.length - 1) {
+        lv.set(tag, i + 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  // if even the shortest variants can't fit, tail chips drop off entirely
+  // (repo first) — a whole abbreviated chip beats a half-ellipsized one
+  let list = chips;
+  while (list.length > 1 && widthOf(list, "") > width) list = list.slice(0, -1);
+  // separators give way next: compact first, then a half-space
+  const degraded = list.some((c) => lv.get(c.tag)! > 0);
+  const candidates = degraded ? [SEP_COMPACT, " "] : [SEP_FULL, SEP_COMPACT, " "];
+  const sep = candidates.find((s) => widthOf(list, s) <= width) ?? candidates[candidates.length - 1];
+  return truncateToWidth(joinChips(list, sep), width);
+}
 
 // Click targets for the routing expansion: the model name and the expanded
 // info line carry ROUTING_URL (toggle), the expanded line carries PIN_URL
@@ -437,88 +504,133 @@ export default function statuslineExtension(pi: ExtensionAPI) {
               },
               invalidate() {},
               render(width: number): string[] {
-                const parts: string[] = [];
+                // chips are variant lists (a null variant hides the chip);
+                // fitChips degrades them until the line fits the width
+                const chips: Chip[] = [];
 
                 // model and effort sit together, like model_part in the Claude script
                 // (the model chip carries the routing toggle link)
-                const modelBits: string[] = [];
-                const model = modelPart(ctx.model);
-                if (model) modelBits.push(linkWrap(model, ROUTING_URL));
+                const modelName = modelPart(ctx.model);
+                const nameBit = modelName ? linkWrap(modelName, ROUTING_URL) : "";
 
                 const level = ctx.thinkingLevel;
+                let levelBit = "";
                 if (level === "max") {
-                  modelBits.push(rainbowLabel("max", waiting ? tickCount : 0));
+                  levelBit = rainbowLabel("max", waiting ? tickCount : 0);
                 } else if (level) {
                   const color = LEVEL_COLORS[level];
-                  modelBits.push(
-                    color
-                      ? `${BOLD}${color}${level}${RESET}`
-                      : `${DIM}${level}${RESET}`,
-                  );
+                  levelBit = color
+                    ? `${BOLD}${color}${level}${RESET}`
+                    : `${DIM}${level}${RESET}`;
                 }
-                if (modelBits.length) parts.push(modelBits.join(" "));
+                if (nameBit || levelBit) {
+                  // the level always survives the short variants — it's the
+                  // only part that can't be inferred from the name
+                  const trim = (n: number) =>
+                    [
+                      nameBit ? truncateToWidth(nameBit, n, "…") : "",
+                      levelBit,
+                    ]
+                      .filter(Boolean)
+                      .join(" ");
+                  chips.push({
+                    tag: "model",
+                    v: [trim(Number.POSITIVE_INFINITY), trim(14), trim(8)],
+                  });
+                }
 
                 const usage = ctx.getContextUsage();
                 if (usage?.percent != null) {
-                  parts.push(meter("📁 ctx", Math.round(usage.percent)));
+                  const pct = Math.round(usage.percent);
+                  chips.push({
+                    tag: "ctx",
+                    v: [
+                      meter("📁 ctx", pct),
+                      `${BOLD}${CYAN}📁${RESET} ${pctColor(pct)}${BOLD}${pct}%${RESET}`,
+                      null,
+                    ],
+                  });
                 }
 
                 // tok/s + turn timer between the ctx bar and the spend meter;
                 // the cache hit rate gets its own column after them (session-
                 // cumulative, so it reads the same live and frozen)
-                const hitPct = cacheHitPct(ctx, liveRead, livePrompt);
-                const cacheBit =
-                  hitPct != null
-                    ? `${hitColor(hitPct)}🎯 ${Math.round(hitPct)}% cache${RESET}`
-                    : `${DIM}🎯 --% cache${RESET}`;
-                if (waiting) {
-                  const bits: string[] = [];
-                  if (rate != null) {
-                    bits.push(
-                      `${tokColor(rate)}${BOLD}⚡ ${Math.round(rate)} tok/s${RESET}`,
-                    );
-                  } else {
+                const r = waiting ? rate : frozen.rate;
+                const dur =
+                  waiting
+                    ? elapsedMs > 0
+                      ? fmtDuration(elapsedMs)
+                      : ""
+                    : fmtDuration(frozen.ms);
+                const rateCore = r != null ? `${Math.round(r)}` : "--";
+                const rateColor = r != null ? tokColor(r) : DIM;
+                const durBit = dur ? `${DIM} · ${RESET}${DIM}${dur}${RESET}` : "";
+                chips.push({
+                  tag: "tok",
+                  v: [
                     // pending until the first rate window fills
-                    bits.push(`${DIM}⚡ -- tok/s${RESET}`);
-                  }
-                  if (elapsedMs > 0) {
-                    bits.push(`${DIM}${fmtDuration(elapsedMs)}${RESET}`);
-                  }
-                  parts.push(bits.join(`${DIM} · ${RESET}`));
-                  parts.push(cacheBit);
-                } else {
-                  const rateBit =
-                    frozen.rate != null
-                      ? `${tokColor(frozen.rate)}⚡ ${Math.round(frozen.rate)} tok/s${RESET}`
-                      : `${DIM}⚡ -- tok/s${RESET}`;
-                  const durBit = `${DIM}${fmtDuration(frozen.ms)}${RESET}`;
-                  parts.push(rateBit + `${DIM} · ${RESET}` + durBit);
-                  parts.push(cacheBit);
-                }
+                    `${rateColor}${BOLD}⚡ ${rateCore} tok/s${RESET}${durBit}`,
+                    `${rateColor}⚡ ${rateCore}t/s${RESET}${durBit}`,
+                    null,
+                  ],
+                });
 
-                parts.push(dimPart(`💵 $${sessionSpend(ctx).toFixed(2)}`));
+                const hitPct = cacheHitPct(ctx, liveRead, livePrompt);
+                const hitTxt = hitPct != null ? `${Math.round(hitPct)}%` : "--%";
+                const hitC = hitPct != null ? hitColor(hitPct) : DIM;
+                chips.push({
+                  tag: "cache",
+                  v: [
+                    `${hitC}🎯 ${hitTxt} cache${RESET}`,
+                    `${hitC}🎯 ${hitTxt}${RESET}`,
+                    null,
+                  ],
+                });
+
+                const spendTxt = `$${sessionSpend(ctx).toFixed(2)}`;
+                chips.push({
+                  tag: "spend",
+                  v: [dimPart(`💵 ${spendTxt}`), null],
+                });
 
                 if (!cachedRepo) cachedRepo = repoName(ctx.cwd);
-
-                let repo = `${BOLD}${YELLOW}${cachedRepo}${RESET}`;
                 const branch = footerData.getGitBranch();
-                if (branch) {
-                  repo += ` ${YELLOW}${BRANCH_ICON} ${branch}${RESET}`;
-                }
-                parts.push(repo);
+                const repoChip = (b: string | undefined) =>
+                  `${BOLD}${YELLOW}${cachedRepo}${RESET}` +
+                  (b ? ` ${YELLOW}${BRANCH_ICON} ${b}${RESET}` : "");
+                chips.push({
+                  tag: "repo",
+                  v: [
+                    repoChip(branch),
+                    repoChip(branch ? truncateToWidth(branch, 10, "…") : undefined),
+                    truncateToWidth(repoChip(undefined), 12, "…"),
+                  ],
+                });
 
-                // single left-aligned line, like the Claude statusline
-                const body = truncateToWidth(parts.join(`${DIM}  |  ${RESET}`), width);
+                // single left-aligned line, like the Claude statusline; when
+                // it doesn't fit, chips degrade to abbreviated variants
+                // instead of the tail being cut off
+                const body = fitChips(chips, width);
                 const lines = [body];
                 const routed = routing(); // before the local `routing` below shadows the lib import
                 if (isExpanded()) {
                   const model = ctx.model as { provider?: string; id?: string; baseUrl?: string } | undefined;
                   if (isStrataModel(model)) {
                     // Local Strata server telemetry — same click-toggle slot
-                    // the routing line occupies for other providers.
+                    // the routing line occupies for other providers. The line
+                    // is chips like the main one, so it abbreviates instead
+                    // of truncating on narrow widths.
                     const root = strataRoot(model);
                     if (root) ensureStrataTelemetry(root, () => tui.requestRender());
-                    lines.push(truncateToWidth(linkWrap(strataLine(), ROUTING_URL), width));
+                    lines.push(
+                      truncateToWidth(
+                        linkWrap(
+                          fitChips(strataChips(), width, STRATA_DEGRADE_ORDER),
+                          ROUTING_URL,
+                        ),
+                        width,
+                      ),
+                    );
                   } else if (isOpencodeGoModel(model)) {
                     ensureUsage(ctx);
                     lines.push(
@@ -610,11 +722,13 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     return bits.join(`${DIM} · ${RESET}`);
   };
 
-  // Footer line for strata models: what `strata monitor` shows, condensed —
-// server state, the prefill meter of the request being read (if any), and
-// the RAM/VRAM the engine is holding.
 function fmtGiB(bytes: number): string {
 	return `${(bytes / 2 ** 30).toFixed(1)} GiB`;
+}
+
+// compact variant of fmtGiB for the narrow-width strata chips
+function fmtGiBS(bytes: number): string {
+	return `${(bytes / 2 ** 30).toFixed(1)}G`;
 }
 
 // The harness streams tokens through message_update — a globalThis flag
@@ -627,19 +741,26 @@ function strataGenerating(): boolean {
 	return !!(globalThis as Record<string, unknown>).__piStrataGenerating;
 }
 
-const strataLine = (): string => {
+// Footer chips for strata models: what `strata monitor` shows, condensed —
+// server state, the prefill meter of the request being read (if any), and
+// the RAM/VRAM the engine is holding. Same [full, compact, mini] variant
+// lists as the main status line, so fitChips abbreviates instead of
+// truncating on narrow widths.
+const strataChips = (): Chip[] => {
 	const root = strataRoot(uiCtx?.model);
-	if (!root) return `${DIM}↳ strata${RESET}`;
+	if (!root) return [{ tag: "strata", v: [`${DIM}↳ strata${RESET}`] }];
 	const t = strataTelemetry();
-	if (!t || t.root !== root) return `${DIM}↳ strata · …${RESET}`;
+	if (!t || t.root !== root) return [{ tag: "strata", v: [`${DIM}↳ strata · …${RESET}`] }];
 	// A refresh must never blank the row: the last snapshot stays on screen
 	// while the next one loads (this is what stopped the every-few-seconds
 	// flicker); ERROR only when there is no snapshot to show.
 	if (!t.data) {
-		if (t.loading) return `${DIM}↳ strata · …${RESET}`;
-		return `${RED}↳ strata · ${BOLD}ERROR${RESET}`;
+		if (t.loading) return [{ tag: "strata", v: [`${DIM}↳ strata · …${RESET}`] }];
+		return [{ tag: "strata", v: [`${RED}↳ strata · ${BOLD}ERROR${RESET}`] }];
 	}
-	const bits: string[] = [];
+	const chips: Chip[] = [
+		{ tag: "strata-prefix", v: [`${DIM}↳ strata${RESET}`] },
+	];
 	// Engine state, mirroring `strata monitor`: IDLE / READING / GENERATING /
 	// QUEUED, plus UNLOADED / STARTING for the lazy-load pair (plus ERROR above
 	// when the server itself is unreachable). STARTING also rides on the
@@ -664,7 +785,7 @@ const strataLine = (): string => {
 				: chipState === "generating"
 					? GREEN
 					: BLUE;
-		bits.push(`${BOLD}${color}${chip}${RESET}`);
+		chips.push({ tag: "strata-state", v: [`${BOLD}${color}${chip}${RESET}`] });
 	}
 	// Prefill comes from the /metrics live view (t.data.work.requests only
 	// fills in on batch-slot engines — see lib/strata.ts). No label: the bar
@@ -676,18 +797,51 @@ const strataLine = (): string => {
 	// chip still says READING).
 	const prefill = live && chipState === "reading" ? strataPrefill(strataLive()) : null;
 	if (prefill) {
-		bits.push(`${bar(prefill.pct, () => BLUE)} ${BLUE}${Math.round(prefill.pct)}%${RESET}`);
+		const pctTxt = `${BLUE}${Math.round(prefill.pct)}%${RESET}`;
+		chips.push({
+			tag: "strata-prefill",
+			v: [`${bar(prefill.pct, () => BLUE)} ${pctTxt}`, pctTxt],
+			noSep: true,
+		});
 	}
-	const { ram, vram, gpuUtil } = strataMem(t.data);
-	if (ram) bits.push(`${DIM}🧠 ${fmtGiB(ram.used)}/${fmtGiB(ram.total)}${RESET}`);
+	const { ram, vram } = strataMem(t.data);
+	if (ram) {
+		chips.push({
+			tag: "strata-ram",
+			v: [
+				// plain text labels: no emoji or nerd-font glyph reads as well
+				// as "RAM"/"VRAM" at a glance (and they stay monochrome like
+				// the rest of the dim chip)
+				// bold label so it reads as a label, values dim as before;
+				// RAM cyan (house label color), VRAM yellow — distinct at a
+				// glance. No GPU util %: it sits at ~0 or ~99 with nothing
+				// in between, so it carries no information worth the width
+				`${BOLD}${CYAN}RAM${RESET} ${DIM}${fmtGiB(ram.used)}/${fmtGiB(ram.total)}${RESET}`,
+				`${BOLD}${CYAN}RAM${RESET} ${DIM}${fmtGiBS(ram.used)}/${fmtGiBS(ram.total)}${RESET}`,
+				null,
+			],
+		});
+	}
 	if (vram) {
-		const util = gpuUtil != null ? ` ${YELLOW}${gpuUtil}%${RESET}` : "";
-		bits.push(`${DIM}💾 ${fmtGiB(vram.used)}/${fmtGiB(vram.total)}${RESET}${util}`);
+		chips.push({
+			tag: "strata-vram",
+			v: [
+				`${BOLD}${YELLOW}VRAM${RESET} ${DIM}${fmtGiB(vram.used)}/${fmtGiB(vram.total)}${RESET}`,
+				`${BOLD}${YELLOW}VRAM${RESET} ${DIM}${fmtGiBS(vram.used)}/${fmtGiBS(vram.total)}${RESET}`,
+				null,
+			],
+		});
 	}
 	// the server's full model id (not the short pi-side alias) trails the line
 	const modelId = strataModel(t.data);
-	if (modelId) bits.push(`${BOLD}${PURPLE}${modelId}${RESET}`);
-	return `${DIM}↳ strata${RESET} ` + bits.join(`${DIM} · ${RESET}`);
+	if (modelId) {
+		const idChip = `${BOLD}${PURPLE}${modelId}${RESET}`;
+		chips.push({
+			tag: "strata-model",
+			v: [idChip, truncateToWidth(idChip, 16, "…"), truncateToWidth(idChip, 10, "…")],
+		});
+	}
+	return chips;
 };
 
 // Second footer line for OpenCode Go models: the plan's three
