@@ -12,6 +12,16 @@
 // The offer only appears when the machine pi runs on actually has the
 // strata.service unit; elsewhere the prompt passes through untouched. The
 // statusline's strata telemetry line lives in statusline.ts + lib/strata.ts.
+//
+// /unload and /load drive the same lazy-load machinery by hand: the server's
+// POST /unload frees the GPU between requests, POST /load starts the engine
+// now — and resets the idle-unload baseline, so the model still unloads on
+// the server's own idle timer (idle_unload_s) once requests stop.
+//
+// An active pi also holds its model resident: a keep-awake beacon posts
+// /load on an interval while the strata model is current (a loaded model
+// just re-stamps the idle baseline), so the timer only bites once pi is
+// closed. /unload disarms the beacon, /load re-arms it.
 
 import { spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -20,7 +30,9 @@ import {
 	ensureStrataTelemetry,
 	isStrataModel,
 	strataEffectiveEngineState,
+	strataEngineState,
 	strataLive,
+	strataManualLoadSet,
 	strataReachableCached,
 	strataRoot,
 	strataTelemetry,
@@ -183,6 +195,94 @@ function truncate(line: string): string {
 	return line.length > 200 ? line.slice(0, 197) + "…" : line;
 }
 
+// ── manual load / unload ─────────────────────────────────────
+//
+// The server's lazy-load machinery has two control endpoints: POST /unload
+// stops the engine between requests ("busy" → 409 while a request runs or
+// queues), POST /load starts it now — and because load() stamps
+// last_request_at, the server's own idle-unload timer restarts from that
+// moment, so a manually loaded model still unloads after idle_unload_s of
+// inactivity, exactly as a request-loaded one does. Both guard against form
+// posts from other sites: application/json content type, no body of note.
+
+async function postControl(root: string, path: string): Promise<Response> {
+	return fetch(`${root}${path}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: "{}",
+	});
+}
+
+// ── keep-awake beacon ───────────────────────────────────────
+//
+// An active pi session keeps its model loaded: while the strata model is
+// current and the beacon is armed (the default; /unload disarms, /load
+// re-arms), a fresh engine reading followed by POST /load re-stamps the
+// server's idle baseline — load() on a loaded model stamps last_request_at
+// and returns without the fifo, so the touch is free and the server's idle
+// timer never fires while pi is open. An UNLOADED model is left alone: the
+// lazy load stays lazy until a request (or /load) warms it — pi being open
+// must not fill the GPU on its own. When every pi closes, the touches stop
+// and the model unloads on the server's idle timer as configured.
+
+const KEEPALIVE_MS = 60_000;
+const KEEP_AWAKE_WINDOW = 2 * KEEPALIVE_MS; // a snapshot older than two intervals cannot be trusted
+
+function keepAwakeArmed(): boolean {
+	return gt.__piStrataKeepAwake !== false;
+}
+
+function keepAwakeTick(): void {
+	if (!keepAwakeArmed()) return;
+	const ctx = gt.__piStrataCtx as any;
+	if (!hasUI(ctx)) return;
+	const model = ctx.model as StrataModelLike | undefined;
+	if (!isStrataModel(model)) return;
+	const root = strataRoot(model);
+	if (!root) return;
+	// A FORCED fresh read: the cached snapshot may be up to TELEMETRY_TTL_MS
+	// stale, and acting on "loaded" after a manual /unload landed in between
+	// would cold-load the model the user just freed.
+	ensureStrataTelemetry(
+		root,
+		() => {
+			if (!keepAwakeArmed()) return;
+			const t = strataTelemetry();
+			if (!t || t.root !== root || !t.data || Date.now() - t.at > KEEP_AWAKE_WINDOW) return;
+			const state = strataEngineState(t.data, t.live);
+			if (state === null || state === "unloaded") return; // lazy: leave it asleep
+			void postControl(root, "/load").catch(() => {
+				// the server went away; the next tick tries again
+			});
+		},
+		true,
+	);
+}
+
+function ensureKeepAwake(): void {
+	if (gt.__piStrataKeepAwakeTimer) return;
+	const timer = setInterval(() => keepAwakeTick(), KEEPALIVE_MS);
+	(timer as any).unref?.();
+	gt.__piStrataKeepAwakeTimer = timer;
+}
+
+// The strata model the command should act on, or null with a notice already
+// shown. The commands are registered everywhere, so non-strata sessions get
+// a plain refusal instead of a mystery no-op.
+function commandRoot(ctx: any, command: string): string | null {
+	const model = ctx.model as StrataModelLike | undefined;
+	if (!isStrataModel(model)) {
+		ctx.ui.notify(`${command}: the current model is not a strata model`, "warning");
+		return null;
+	}
+	const root = strataRoot(model);
+	if (!root) {
+		ctx.ui.notify(`${command}: the strata model has no server URL`, "warning");
+		return null;
+	}
+	return root;
+}
+
 // A ctx captured across a session replacement or reload is STALE and throws
 // on any member access — including the hasUI probe — which inside a timer
 // callback takes the whole process down (uncaughtException). Probe through
@@ -305,6 +405,88 @@ export default function strataExtension(pi: ExtensionAPI) {
 	// replacement — the stale one throws on any member access (see hasUI()).
 	pi.on("session_start", (_event, ctx) => {
 		gt.__piStrataCtx = ctx;
+		ensureKeepAwake();
+	});
+
+	// /model changes carry a fresh ctx (the captured one goes stale on any
+	// session replacement): keep the beacon's source of truth current.
+	pi.on("model_select", (_event, ctx) => {
+		gt.__piStrataCtx = ctx;
+		ensureKeepAwake();
+	});
+
+	pi.registerCommand("unload", {
+		description: "Unload the strata model from the GPU now (the next request loads it again)",
+		handler: async (_args, ctx) => {
+			const root = commandRoot(ctx, "/unload");
+			if (!root) return;
+			// Disarm BEFORE the POST: a beacon tick landing after the unload
+			// would otherwise touch the model straight back to loaded.
+			gt.__piStrataKeepAwake = false;
+			let res: Response;
+			try {
+				res = await postControl(root, "/unload");
+			} catch {
+				ctx.ui.notify("strata: the server is not reachable", "error");
+				return;
+			}
+			if (res.status === 409) {
+				gt.__piStrataKeepAwake = true; // still loaded: re-arm
+				ctx.ui.notify("strata: a request is running or queued — the model stays loaded", "warning");
+				return;
+			}
+			if (!res.ok) {
+				gt.__piStrataKeepAwake = true; // nothing was unloaded: re-arm
+				ctx.ui.notify(`strata unload failed (HTTP ${res.status})`, "error");
+				return;
+			}
+			const status = ((await res.json().catch(() => null)) as { status?: string } | null)?.status;
+			if (status === "unloaded") ctx.ui.notify("strata: model unloaded (keep-awake off until /load)", "info");
+			else if (status === "not loaded") ctx.ui.notify("strata: the model was already unloaded", "info");
+			else {
+				gt.__piStrataKeepAwake = true; // unexpected status: re-arm
+				ctx.ui.notify(`strata unload: ${status ?? "unknown status"}`, "warning");
+			}
+		},
+	});
+
+	pi.registerCommand("load", {
+		description: "Load the strata model now; the idle-unload timer starts from this moment",
+		handler: async (_args, ctx) => {
+			const root = commandRoot(ctx, "/load");
+			if (!root) return;
+			if (!hasUI(ctx)) return;
+			// Track the session for the lazy-load journal watcher, and assert
+			// the load while it runs: the engine reads "unloaded" on the wire
+			// during a manual load (the loading thread holds the fifo), so
+			// without the flag the chip and the progress widget stay blind.
+			gt.__piStrataRoot = root;
+			gt.__piStrataCtx = ctx;
+			strataManualLoadSet(true);
+			gt.__piStrataKeepAwake = true; // a manual load asks to stay loaded
+			ensureLoadWatcher();
+			// The load takes minutes and the POST only answers when it
+			// finishes — run it detached, like the start flow, and let the
+			// journal widget carry the progress meanwhile.
+			void (async () => {
+				try {
+					const res = await postControl(root, "/load");
+					if (!hasUI(ctx)) return;
+					if (res.ok) {
+						ctx.ui.notify("strata: model loaded — kept awake while pi runs", "info");
+					} else if (res.status === 503) {
+						const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+						ctx.ui.notify(`strata: load failed — ${body?.error?.message ?? "the server refused"}`, "error");
+					} else {
+						ctx.ui.notify(`strata load failed (HTTP ${res.status})`, "error");
+					}
+				} catch {
+					if (hasUI(ctx)) ctx.ui.notify("strata: the server is not reachable", "error");
+				} finally {
+					strataManualLoadSet(false);
+				}
+			})();
+		},
 	});
 
 	pi.on("input", async (event: any, ctx: any) => {
