@@ -108,9 +108,9 @@ function getJson(root: string, path: string, signal: AbortSignal): Promise<any> 
 	});
 }
 
-export function ensureStrataTelemetry(root: string, onDone: () => void): void {
+export function ensureStrataTelemetry(root: string, onDone: () => void, force = false): void {
 	const c = telemetryCache();
-	if (c && c.root === root && !c.loading && Date.now() - c.at < TELEMETRY_TTL_MS) return;
+	if (!force && c && c.root === root && !c.loading && Date.now() - c.at < TELEMETRY_TTL_MS) return;
 	if (c && c.loading && c.root === root) return; // load in flight
 	gt_.__piStrataTelemetry = {
 		root,
@@ -206,12 +206,21 @@ export function strataRunLive(): boolean {
 	return gt_.__piStrataRunLive === true;
 }
 
+// A manual POST /load (the entry's /load command) asserts a load exactly
+// like a live pi run does — same wire picture: the loading thread holds the
+// fifo, so the server reads "unloaded" with an empty queue until the model
+// is resident. Set while the request is in flight.
+export function strataManualLoadSet(on: boolean): void {
+	gt_.__piStrataManualLoad = on;
+}
+
 export function strataEffectiveEngineState(
 	data: any,
 	live: any,
 ): "idle" | "reading" | "generating" | "queued" | "unloaded" | "starting" | null {
 	const state = strataEngineState(data, live);
-	if (state === "unloaded" && gt_.__piStrataRunLive === true) return "starting";
+	if (state === "unloaded" && (gt_.__piStrataRunLive === true || gt_.__piStrataManualLoad === true))
+		return "starting";
 	return state;
 }
 
