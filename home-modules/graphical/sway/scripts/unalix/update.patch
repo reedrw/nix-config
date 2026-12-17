@@ -2928,10 +2928,10 @@ index 632fc24..e0d4f0f 100644
 +rlW035izIEU4sYwQoC1Nx0Svy+mMTRai50LqFQ+A1/Hq6xHHDNx7CI83d23Erw==
 +-----END CERTIFICATE-----
 diff --git a/unalix/package_data/rulesets/data.min.json b/unalix/package_data/rulesets/data.min.json
-index f2a54b1..1ef7d3c 100644
+index f2a54b1..4025ea2 100644
 --- a/unalix/package_data/rulesets/data.min.json
 +++ b/unalix/package_data/rulesets/data.min.json
-@@ -1,1628 +1,1991 @@
+@@ -1,1628 +1,1992 @@
  {
 -    "providers": {
 -        "amazon": {
@@ -6520,6 +6520,7 @@ index f2a54b1..1ef7d3c 100644
 +      "rules": [
 +        "feature",
 +        "gclid",
++        "is",
 +        "kw",
 +        "si",
 +        "pp"
