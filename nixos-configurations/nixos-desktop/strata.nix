@@ -26,7 +26,7 @@
     enable = true;
     autoStart = true;
     lazyLoad = true;
-    idleUnloadSeconds = 600;
+    idleUnloadSeconds = 1200;
     port = 8989;
     # Off loopback so other tailnet nodes can reach it (the laptop's pi points
     # at it over tailscale). Strata answers any key when none is set, so this
