@@ -108,8 +108,7 @@
     },
     "root": {
       "inputs": {
-        "nixcord": "nixcord",
-        "vencord": "vencord"
+        "nixcord": "nixcord"
       }
     },
     "treefmt-nix": {
@@ -130,22 +129,6 @@
       "original": {
         "owner": "numtide",
         "repo": "treefmt-nix",
-        "type": "github"
-      }
-    },
-    "vencord": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1797200381,
-        "narHash": "sha256-4y7Mm00mZXm76rScR35XFLNsfYLvIoBkrUn4H13Hq/8=",
-        "owner": "Vendicated",
-        "repo": "Vencord",
-        "rev": "a27255465f7c22389c6347a666dce4d70153e520",
-        "type": "github"
-      },
-      "original": {
-        "owner": "Vendicated",
-        "repo": "Vencord",
         "type": "github"
       }
     }

@@ -33,7 +33,7 @@ focus_tiled() {
 
 layout_chat(){
   # Open discord inside a dedicated tabbed container
-  spawn discord
+  spawn discord-phoenix
   focus_tiled discord
   swaymsg "layout splith"
   swaymsg "split v"
