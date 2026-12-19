@@ -1,4 +1,4 @@
-//! YouTube embed frame scripts for Discord Phoenix, done entirely in place: no
+//! YouTube ad blocking and blocked-embed recovery for Discord Phoenix, done entirely in place: no
 //! Sunbird changes, no patched Discord, nothing upstreamed.
 //!
 //! The library rides Phoenix's `LD_PRELOAD` (set by the discord home module
@@ -22,11 +22,11 @@
 //! code is a port of theirs; the interposition replaces their inline
 //! `HookSet`, which needs a hooking engine this library deliberately avoids.
 //!
-//! Settings: `$XDG_CONFIG_HOME/youtube-embed-frames.json` (default
+//! Settings: `$XDG_CONFIG_HOME/better-discord-embeds.json` (default
 //! `~/.config/…`), `{"blockAds": bool, "fixBlockedEmbeds": bool}`, both
 //! default true. Read once at start; a change needs a Discord restart.
-//! `YOUTUBE_EMBED_FRAMES=0` keeps the library out entirely. Log:
-//! `$XDG_STATE_HOME/youtube-embed-frames.log` (default `~/.local/state/…`).
+//! `BETTER_DISCORD_EMBEDS=0` keeps the library out entirely. Log:
+//! `$XDG_STATE_HOME/better-discord-embeds.log` (default `~/.local/state/…`).
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fs::{self, OpenOptions};
@@ -97,7 +97,7 @@ fn log_path() -> Option<std::path::PathBuf> {
     let dir = std::env::var_os("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local").join("state")))?;
-    Some(dir.join("youtube-embed-frames.log"))
+    Some(dir.join("better-discord-embeds.log"))
 }
 
 fn log(line: &str) {
@@ -118,7 +118,7 @@ fn settings() -> (bool, bool) {
     let path = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
-        .map(|dir| dir.join("youtube-embed-frames.json"));
+        .map(|dir| dir.join("better-discord-embeds.json"));
     if let Some(path) = path {
         if let Ok(text) = fs::read_to_string(path) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
@@ -137,14 +137,14 @@ fn page_script() -> String {
     let (ads, fix) = settings();
     format!(
         "(function () {{\n\
-         try {{ fetch(\"http://127.0.0.1:8777/ping?stage=frame&o=\" + encodeURIComponent(location.origin) + \"&p=\" + encodeURIComponent(location.pathname) + \"&rs=\" + document.readyState, {{ mode: \"no-cors\" }}); }} catch (e) {{}}\n\
+         try {{ console.log(\"EFDIAG ping \" + location.origin + \" \" + location.pathname + \" \" + document.readyState); }} catch (e) {{}}\n\
          if (location.origin !== \"https://www.youtube.com\" && location.origin !== \"https://www.youtube-nocookie.com\") return;\n\
          if (!location.pathname.startsWith(\"/embed/\")) return;\n\
          const settings = Object.freeze({{blockAds: {ads}, fixBlockedEmbeds: {fix}}});\n\
          try {{\n\
          (function (settings) {{\n{}\n}})(settings);\n\
          }} catch (e) {{\n\
-         console.error(\"[embed-frames]\", e);\n\
+         console.error(\"[better-discord-embeds]\", e);\n\
          }}\n\
          }})();\n",
         include_str!("../embed.js"),
@@ -502,6 +502,12 @@ unsafe extern "C" fn on_dev_tools_message(
         if v["method"] == "Runtime.consoleAPICalled" {
             for arg in v["params"]["args"].as_array().unwrap_or(&Vec::new()) {
                 if let Some(s) = arg["value"].as_str() {
+                    // The per-document ping: origin, path and readyState of
+                    // every committed youtube document, logged as it lands.
+                    if let Some(rest) = s.strip_prefix("EFDIAG ping ") {
+                        log(&format!("PING {rest}"));
+                        return;
+                    }
                     let Some(rest) = s.strip_prefix("EFDIAG playbtn ") else {
                         continue;
                     };
@@ -802,7 +808,10 @@ fn is_cef_host() -> bool {
 }
 
 extern "C" fn init() {
-    if std::env::var("YOUTUBE_EMBED_FRAMES").map(|v| v.trim() == "0").unwrap_or(false) {
+    if std::env::var("BETTER_DISCORD_EMBEDS")
+        .map(|v| v.trim() == "0")
+        .unwrap_or(false)
+    {
         return;
     }
     if !is_cef_host() {
@@ -894,5 +903,6 @@ mod tests {
         assert!(script.contains("/embed/"));
         assert!(script.contains("adPlacements"));
         assert!(script.contains("EMBEDDER_IDENTITY_DENIED"));
+        assert!(script.contains("EFDIAG ping "));
     }
 }

@@ -7,3 +7,4 @@ repo/stage/screenshots/
 result
 result-*
 node_modules/
+target/

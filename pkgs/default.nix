@@ -2,6 +2,7 @@ inputs:
 self: pkgs:
 let
   myPkgs = {
+    better-discord-embeds = pkgs.callPackage ./better-discord-embeds { };
     gc = pkgs.callPackage ./gc { };
     jdownloader = pkgs.callPackage ./jdownloader { };
     ldp = self.callPackage ./ldp { };

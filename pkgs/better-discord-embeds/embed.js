@@ -56,29 +56,38 @@ if (settings.blockAds) {
     };
     for (const name of ["PLAYER_VARS", "ytcfg"]) {
         let cur;
+        const adopt = (v) => {
+            cur = stripConfig(v);
+            if (
+                name === "ytcfg" &&
+                cur &&
+                typeof cur.set === "function" &&
+                !cur.__efWrapped
+            ) {
+                cur.__efWrapped = true;
+                const inner = cur.set.bind(cur);
+                cur.set = (k, ...rest) => {
+                    if (k === "PLAYER_VARS") {
+                        rest[0] = stripConfig(rest[0]);
+                    } else if (k && typeof k === "object" && k.PLAYER_VARS) {
+                        k.PLAYER_VARS = stripConfig(k.PLAYER_VARS);
+                    }
+                    return inner(k, ...rest);
+                };
+            }
+        };
+        // The evaluate can land after the page's own scripts have run (the
+        // child-session addScript never fires on this CEF build); adopting
+        // what is already there, stripped, keeps a late install from
+        // shadowing the config behind an empty accessor, which would kill
+        // the page's scripts and blind recover().
+        if (window[name] !== undefined) {
+            adopt(window[name]);
+        }
         Object.defineProperty(window, name, {
             configurable: true,
             get: () => cur,
-            set: (v) => {
-                cur = stripConfig(v);
-                if (
-                    name === "ytcfg" &&
-                    cur &&
-                    typeof cur.set === "function" &&
-                    !cur.__efWrapped
-                ) {
-                    cur.__efWrapped = true;
-                    const inner = cur.set.bind(cur);
-                    cur.set = (k, ...rest) => {
-                        if (k === "PLAYER_VARS") {
-                            rest[0] = stripConfig(rest[0]);
-                        } else if (k && typeof k === "object" && k.PLAYER_VARS) {
-                            k.PLAYER_VARS = stripConfig(k.PLAYER_VARS);
-                        }
-                        return inner(k, ...rest);
-                    };
-                }
-            },
+            set: (v) => adopt(v),
         });
     }
 
@@ -247,7 +256,7 @@ if (settings.blockAds) {
         setInterval(() => console.log("EFDIAG tick"), 2000);
     } catch (e) {}
 
-    const installed = Symbol.for("embed-frames.blockAds");
+    const installed = Symbol.for("better-discord-embeds.blockAds");
     if (!window[installed]) {
         window[installed] = true;
 

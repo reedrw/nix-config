@@ -1,12 +1,12 @@
 { config, pkgs, util, ... }:
 let
   sources = (util.importFlake ./sources).inputs;
-  # YouTube embed frame scripts, injected through Phoenix's CEF web view host
-  # beside Sunbird's own preload; see frame-inject/ for what and why.
-  frameInject = pkgs.callPackage ./frame-inject { };
+  # Ad blocking and blocked-embed recovery for YouTube embeds, injected
+  # through Phoenix's CEF web view host beside Sunbird's own preload; see
+  # pkgs/better-discord-embeds/ for what and why.
   phoenix =
     pkgs.wrapEnv config.programs.nixcord.finalPackage.phoenix {
-      LD_PRELOAD = "${frameInject}/lib/libyoutube_embed_frames.so";
+      LD_PRELOAD = "${pkgs.better-discord-embeds}/lib/libbetter_discord_embeds.so";
     };
 in
 {
