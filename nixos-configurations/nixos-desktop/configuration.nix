@@ -39,8 +39,6 @@
     };
   };
 
-  programs.persist-path-manager.enable = false;
-
   services = {
     lvm.boot.thin.enable = true;
     btrfs.autoScrub = {
