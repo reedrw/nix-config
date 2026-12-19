@@ -1,0 +1,116 @@
+Make the monitor's `terminal` theme paint with standard ANSI terminal colours.
+
+The `terminal` theme (the default: `--theme auto` resolves to it) already left
+the chrome to the terminal — transparent backgrounds, ansi_default foregrounds —
+but every view still painted its accents with hardcoded hex pastels (#34d399,
+#22d3ee, #fbbf24, ...), so the theme only went half way: on a terminal whose
+palette is not those pastels the views clashed with everything else.
+
+Route each view's palette through the standard ANSI colour names for the
+terminal theme instead — green, cyan, yellow, magenta, red, blue — so the
+terminal's own 16-colour palette paints the monitor (with nixpkgs' strata
+wrapper defaulting TEXTUAL_COLOR_SYSTEM=standard, Textual emits the SGR codes
+rather than baking RGB into the output). The dark and light themes keep their
+hex palettes unchanged, and `--color never` / NO_COLOR still renders plain.
+
+--- a/strata_cli/dashboard.py	2026-12-19 00:29:40.898089382 -0500
++++ b/strata_cli/dashboard.py	2026-12-19 00:29:59.295384311 -0500
+@@ -530,10 +530,16 @@
+                      header: Panel, footer: Text, live: bool, glyphs: str, color: bool,
+                      theme: str, filter_text: str) -> Group:
+     """Wide monitor: rate, cards, context, slot concurrency and live requests."""
+-    cyan = ("#087b9a" if theme == "light" else "#22d3ee") if color else "default"
+-    green = ("#0c8a60" if theme == "light" else "#34d399") if color else "default"
+-    amber = ("#946000" if theme == "light" else "#fbbf24") if color else "default"
+-    violet = ("#7842af" if theme == "light" else "#a78bfa") if color else "default"
++    if not color:
++        cyan = green = amber = violet = "default"
++    elif theme == "terminal":
++        # the terminal's own 16-colour palette paints these; the hex palettes
++        # below stay for dark and light
++        cyan, green, amber, violet = "cyan", "green", "bright_yellow", "magenta"
++    elif theme == "light":
++        cyan, green, amber, violet = "#087b9a", "#0c8a60", "#946000", "#7842af"
++    else:
++        cyan, green, amber, violet = "#22d3ee", "#34d399", "#fbbf24", "#a78bfa"
+     dim = "dim" if color else ""
+     model, work, rates = (snapshot.get("model") or {}, snapshot.get("work") or {},
+                           snapshot.get("rates") or {})
+@@ -750,9 +756,15 @@
+     """
+     set_ascii_boxes(glyphs == "ascii")
+     compact = width < 100 or height < 27
+-    accent = ("#0c8a60" if theme == "light" else "#34d399") if color else "default"
+-    danger = ("#b01a2e" if theme == "light" else "#ff8a98") if color else "default"
+-    danger_border = ("#e0283f" if theme == "light" else "#ff5a6e") if color else "default"
++    if not color:
++        accent = danger = danger_border = "default"
++    elif theme == "terminal":
++        # the terminal's own 16-colour palette paints these
++        accent, danger, danger_border = "green", "#ff0000", "#ff0000"
++    elif theme == "light":
++        accent, danger, danger_border = "#0c8a60", "#b01a2e", "#e0283f"
++    else:
++        accent, danger, danger_border = "#34d399", "#ff8a98", "#ff5a6e"
+     model, instance = snapshot.get("model") or {}, snapshot.get("instance") or {}
+     work, rates = snapshot.get("work") or {}, snapshot.get("rates") or {}
+     topology = snapshot.get("topology") or {}
+--- a/strata_cli/detail_dashboard.py	2026-12-19 00:29:40.898089382 -0500
++++ b/strata_cli/detail_dashboard.py	2026-12-19 00:29:59.295384311 -0500
+@@ -26,6 +26,10 @@
+ def _palette(color: bool, theme: str) -> dict[str, str]:
+     if not color:
+         return {key: "default" for key in ("cyan", "green", "amber", "violet", "red")}
++    if theme == "terminal":
++        # the terminal's own 16-colour palette paints these
++        return {"cyan": "cyan", "green": "green", "amber": "bright_yellow",
++                "violet": "magenta", "red": "#ff0000"}
+     if theme == "light":
+         return {"cyan": "#087b9a", "green": "#0c8a60", "amber": "#946000",
+                 "violet": "#7842af", "red": "#b01a2e"}
+--- a/strata_cli/monitor.py	2026-12-19 00:29:40.898421054 -0500
++++ b/strata_cli/monitor.py	2026-12-19 00:29:59.293384291 -0500
+@@ -79,6 +79,7 @@
+     #shell { width: 100%; height: 100%; background: #161a1d; padding: 0 1; }
+     #content { width: 100%; height: 1fr; color: #eef1f3; }
+     #filter { height: 3; display: none; border: solid #34d399; }
++    .theme-ansi #filter { border: solid green; }
+     #message { height: 1; color: #8e979f; }
+     """
+     BINDINGS = [
+@@ -174,6 +175,7 @@
+         if self.color_choice == "never":
+             bg, panel, fg, mute = "transparent", "transparent", "ansi_default", "ansi_default"
+         self.set_class(self.theme_choice == "light" and self.color_choice != "never", "theme-light")   # pop-ups and the Connect view follow it
++        self.set_class(self.theme_choice == "terminal" and self.color_choice != "never", "theme-ansi")  # the terminal theme's own CSS bits
+         self.screen.styles.background = bg
+         self.query_one("#shell").styles.background = panel
+         self.query_one("#content").styles.color = fg
+@@ -233,8 +235,12 @@
+                                   detail=self.detail, connection_state=self.connection_state, connect=self.connect_enabled)
+             display = Text(content, no_wrap=True, overflow="crop")
+             if self.color_choice != "never":
+-                accent = "#0c8a60" if self.theme_choice == "light" else "#34d399"
+-                muted = "#6f6f6f" if self.theme_choice == "light" else "#8e979f"
++                if self.theme_choice == "terminal":
++                    accent, muted = "green", "dim"        # the terminal's own palette paints these
++                elif self.theme_choice == "light":
++                    accent, muted = "#0c8a60", "#6f6f6f"
++                else:
++                    accent, muted = "#34d399", "#8e979f"
+                 offset = 0
+                 for line in content.splitlines(keepends=True):
+                     stripped = line.strip()
+--- a/strata_cli/overview.py	2026-12-19 00:29:40.898421054 -0500
++++ b/strata_cli/overview.py	2026-12-19 00:29:59.296384321 -0500
+@@ -351,6 +351,10 @@
+     blue, amber, red = BLUE, AMBER, RED
+     if solid and color:
+         accent, blue, amber, red = SOLID_ACCENT, SOLID_BLUE, SOLID_AMBER, SOLID_RED
++    if color and theme == "terminal" and not solid:
++        # bright_yellow and a hex red stand in for "yellow"/"red": Textual runs
++        # colour names through its MONOKAI theme, which maps yellow to orange and red to pink
++        accent, blue, amber, red = "green", "blue", "bright_yellow", "#ff0000"
+     plain = (lambda s: "default") if not color else (lambda s: {BLUE: blue, AMBER: amber, RED: red}.get(s, s))
+     state = model["state"]
+     state_color = plain({"Idle": "default", "Reading": BLUE, "Generating": accent, "Queued": AMBER, "Error": RED}[state])
