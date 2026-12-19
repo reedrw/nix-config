@@ -10,14 +10,14 @@
 #
 # Layout produced (matches the paths the service's run config points at):
 #   <target>/models/qwen4-35b-a3b/
-#     Swift-Qwen4-35B-A3B-IQ3_XXS-00001-of-00002.gguf  raw shard 1   (download)
-#     mtp-Qwen4-35B-A3B-Q8_0.gguf                      MTP sidecar   (download)
-#     mmproj-Swift-BF16.gguf                           vision encoder (download)
+#     Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf  raw shard 1 (download)
+#     mmproj-base-BF16.gguf                             vision encoder (download)
 #     Qwen4-35B-A3B-PLE-Q8_0.gguf                       PLE table     (download)
-#     trunk40-Swift-IQ3_XXS.gguf                       trunk view    (derived)
-#     mtp-rt/                                          MTP runtime   (derived)
-#     expert-profile-40x256-q4_k_xl.bin                profile       (derived)
-#   <target>/packs/swift-qwen4-35b-a3b-iq3_xxs/       expert-index pack (derived)
+#     trunk40-GSQ-RCO-IQ3_XXS.gguf                      trunk view    (derived)
+#     mtp-rt-blk40/                                     MTP runtime   (derived, from blk.40 of shard 1)
+#                         + draft_vocab.bin (the English/code draft subset, copied)
+#     expert-profile-40x256-q4_k_xl.bin                 profile       (derived)
+#   <target>/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs/       expert-index pack (derived)
 
 manifest="${STRATA_MODEL_MANIFEST:?STRATA_MODEL_MANIFEST is not set}"
 target="${STRATA_MODEL_TARGET:-/var/lib/strata}"
@@ -100,10 +100,9 @@ profile_sha="$(jq -r '.model.profileSha256' "$manifest")"
 mdir="$target/$mdir_rel"
 pack="$target/$pack_rel"
 shard1="$target/$(dest_of trunkShard1)"
-sidecar="$target/$(dest_of mtpSidecar)"
 trunk40="$mdir/$trunk40_rel"
 profile="$mdir/$profile_rel"
-mtp_rt="$mdir/mtp-rt"
+mtp_rt="$mdir/mtp-rt-blk40"
 
 # --- derived: the 40-block trunk view (the engine's --native) ---------------
 
@@ -129,14 +128,31 @@ else
   ok_file "$pack/tokenizer/vocab.json" || die "pack: no tokenizer built"
 fi
 
-# --- derived: the MTP drafter runtime ---------------------------------------
+# --- derived: the MTP drafter runtime (the in-file blk.40 draft layer) -------
 
 if ok_file "$mtp_rt/dense.bin" && ok_file "$mtp_rt/experts.bin"; then
   log "mtp-rt: already present"
 else
-  log "mtp-rt: building the MTP drafter runtime"
-  strata-mtp-qwen4-rt --gguf "$sidecar" --out "$mtp_rt"
+  log "mtp-rt: packing the blk.40 draft layer out of shard 1"
+  # The GSQ-RCO file carries Qwen's updated draft layer as blk.40 (Q4_K);
+  # --experts native packs it as it is (the route upstream's setup takes for
+  # mtp_in_file builds — no sidecar download).
+  strata-qwen4-mtp-rt --gguf "$shard1" --out "$mtp_rt" --experts native
   ok_file "$mtp_rt/dense.bin" || die "mtp-rt: produced no dense.bin"
+  ok_file "$mtp_rt/experts.bin" || die "mtp-rt: produced no experts.bin"
+fi
+
+# --- derived: the drafter's token subset (copied beside the runtime) ---------
+
+# The engine reads draft_vocab.bin in the MTP folder when it is there: the
+# English/code subset (~110 MiB less VRAM, English/code answers 1-2% faster —
+# what this host's workload is). Upstream's setup default is the CJK subset;
+# this host takes the English one. Copied whenever it differs, so a re-run
+# refreshes it even when the runtime itself is skipped.
+vocab_src="$(dirname "$(command -v strata-qwen4-split)")/../share/strata/data/draft_vocab_en.bin"
+if [ -f "$vocab_src" ] && ! cmp -s "$vocab_src" "$mtp_rt/draft_vocab.bin"; then
+  log "draft vocab: copying the English/code subset"
+  install -Dm644 "$vocab_src" "$mtp_rt/draft_vocab.bin"
 fi
 
 # --- derived: the uniform expert profile ------------------------------------
