@@ -1027,8 +1027,8 @@
       "hash": "sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA=="
     },
     "pi-commandcode-provider": {
-      "version": "0.8.10",
-      "hash": "sha512-LUmIwglDPCjhwZ5c9xkVsifwDyy7LaxVAx4z16VIu1Rt/MHvoDNYlmMmG64DvWTZVB7I+DMIgAVV1Jvc9W0tJg=="
+      "version": "0.8.11",
+      "hash": "sha512-ezAYvzqV05okwqIhKhGazFXnbIK0+9ViBIn6lTXjJ8CX6Zom0FshrdmqCl0hTyytOqleqjyYWXnvhezTgHVNMA=="
     },
     "pi-context-view": {
       "version": "0.10.0",
@@ -1058,8 +1058,8 @@
       ]
     },
     "pi-web-access": {
-      "version": "0.48.0",
-      "hash": "sha512-9+B5e2kLtN0qYs2LZ6D8yOI9TbjQTnf4AKON/Qy2nseE//fH71u60Icul6Ua7Pp7R5Ro1oPJpiDqdUut730UOg==",
+      "version": "0.49.0",
+      "hash": "sha512-MiE3NO5Rx/b9waOtHjKyutQH39aPVHnS6i5aR1qx38mKu4XiTGrGO3Ohq24eGMntwFCY2/qNsgsJtc5wNG/5Gw==",
       "dependencies": [
         "@modelcontextprotocol/sdk",
         "@mozilla/readability",
