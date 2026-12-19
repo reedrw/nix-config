@@ -9,6 +9,9 @@
 #   strata-qwen4-mtp-rt   tools/qwen4_mtp_rt.py — the MTP drafter runtime, from
 #                         the blk.40 draft layer inside a GSQ-RCO shard 1
 #                         (--experts native)
+#   strata-dflash2-pack   tools/dflash2_pack.py — the DFlash2 drafter pack from the
+#                         RadixArk safetensors (--q4_0, or --convert-selector on a
+#                         finished Q4_0 pack: its bf16 selector codebooks become Q4_0)
 #   strata-write-profile  the uniform expert profile qwen4_family generates
 #                         (tools/make_profile.py is hard-wired to 48 layers, so
 #                         Qwen4's 40-layer profile comes from write_uniform_profile)
@@ -49,6 +52,10 @@ let
     {
       name = "strata-qwen4-mtp-rt";
       script = "qwen4_mtp_rt.py";
+    }
+    {
+      name = "strata-dflash2-pack";
+      script = "dflash2_pack.py";
     }
   ];
 in
