@@ -1,0 +1,56 @@
+--- qwen4-chat-template.stock.jinja
++++ qwen4-chat-template.loopguard.jinja
+@@ -52,6 +52,35 @@
+         {{- reasoning | tojson -}}
+     {%- endif -%}
+ {%- endmacro -%}
++{#- Loop guard (not part of the stock Qwen4 template).
++    Qwen4 copies whatever short lines followed the last line of its previous thinking
++    block, so a replayed block that has started to repeat itself makes the next block
++    loop. trim_repeats cuts a replayed block off at the second time it repeats one of its
++    own short lines. A short line is a paragraph on a single line, of at most 8 words,
++    that contains a letter; matching ignores case. Healthy blocks are almost never
++    touched. Pass trim_repeated_thinking=false to turn it off. -#}
++{%- macro trim_repeats(reasoning) -%}
++    {%- set guard = namespace(seen=[], repeats=0, kept=[], done=false) -%}
++    {%- for para in reasoning.split('\n\n') -%}
++        {%- if not guard.done -%}
++            {%- set key = para | trim | lower -%}
++            {%- if ('\n' not in key) and ((key.split() | length) <= 8) and (key != (key | upper)) -%}
++                {%- if key in guard.seen -%}
++                    {%- set guard.repeats = guard.repeats + 1 -%}
++                    {%- if guard.repeats >= 2 -%}
++                        {%- set guard.done = true -%}
++                    {%- endif -%}
++                {%- else -%}
++                    {%- set guard.seen = guard.seen + [key] -%}
++                {%- endif -%}
++            {%- endif -%}
++            {%- if not guard.done -%}
++                {%- set guard.kept = guard.kept + [para] -%}
++            {%- endif -%}
++        {%- endif -%}
++    {%- endfor -%}
++    {{- guard.kept | join('\n\n') -}}
++{%- endmacro -%}
+ {%- macro render_tools(tools) -%}
+     {{- '# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n' -}}
+     {%- for tool in tools -%}
+@@ -117,6 +146,7 @@
+     {{- raise_exception('Unexpected preserve_thinking ' ~ preserve_thinking ~ '. Expected true, false or none.') -}}
+ {%- endif -%}
+ {%- set preserve_thinking = true if preserve_thinking is none else preserve_thinking -%}
++{%- set trim_repeated_thinking = trim_repeated_thinking | default(true) -%}
+ {{- '<|im_start|>system\n' + 'Reasoning effort is set to ' + effort + '.' -}}
+ {%- if tools -%}
+     {{- '\n\n' -}}
+@@ -195,6 +225,9 @@
+         {%- else -%}
+             {%- set reasoning = '' -%}
+         {%- endif -%}
++        {%- if trim_repeated_thinking and reasoning -%}
++            {%- set reasoning = trim_repeats(reasoning) | trim -%}
++        {%- endif -%}
+         {%- set content = render_content(message.get('content')) | trim -%}
+         {{- '<|im_start|>assistant\n' -}}
+         {%- generation -%}
