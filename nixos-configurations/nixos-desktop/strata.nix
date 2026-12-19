@@ -1,9 +1,10 @@
 # Strata on this host: base Qwen4-35B-A3B at ISTA-DASLab's GSQ-RCO IQ3_XXS
-# with the in-file blk.40 MTP drafter, 262K context, CPU vision.
-# The model files live under /var/lib/strata (outside the store). `modelFetch`
-# installs a one-shot service that downloads the pinned files (each checked
-# against a sha256) and prepares the trunk view, the expert-index pack, the MTP
-# runtime and the expert profile there; run it once with
+# with the DFlash2 drafter (RadixArk/Qwen4-35B-A3B-Dflash2, packed by the fetch
+# into dflash2/ under the state dir), 262K context, CPU vision. The MTP layer
+# (in-file blk.40) stays on disk as the fallback the server starts when the
+# DFlash2 pack is missing. The model files live under /var/lib/strata (outside
+# the store). `modelFetch` installs a one-shot service that downloads the pinned
+# files (each checked against a sha256) and prepares them there; run it once with
 # `systemctl start strata-model-fetch`, then start the server with
 # `systemctl start strata` (not at boot: the expert cache holds the GPU while
 # it runs). The files of the previous Swift run stay in the same directory
@@ -57,7 +58,15 @@
       "--ram-keep-gib" "2"
       "--prompt-cache" "2"
     ];
-    drafting = "mtp";
+    # DFlash2 instead of the MTP drafter: the MTP verify window wedged the GPU on
+    # this card (engine 0.1.84 on gfx1030 — upstream issues #481/#267: the engine
+    # waits for a verify window that never completes, the server ends the request
+    # after 300 s of engine silence). DFlash2 has no verify-window path; upstream
+    # measures it word-identical to plain on RDNA2 at window 6 (48 of 48 pairs)
+    # and 0.91-0.99x the MTP's speed there, with ~200 MiB less drafter VRAM
+    # (405 vs 541+69). The server rewrites the engine arguments at every start;
+    # --mtp/--spec below stay as the fallback it starts when the pack is missing.
+    drafting = "dflash2";
     effort = "high";
     thinking = "on";
     gpu = 0;
