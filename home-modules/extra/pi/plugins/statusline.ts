@@ -426,9 +426,11 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   let tickCount = 0;
 
   // tok/s + turn timer state. rate is a rolling rate over the last
-  // RATE_WINDOW_MS of output tokens; turnTokens is a strictly monotonic
-  // cumulative counter (samples are only ever pushed upwards, so the rate
-  // can never go negative); frozen holds the settled turn's summary.
+  // RATE_WINDOW_MS of output tokens; turnTokens is a cumulative counter —
+  // monotonic WITHIN a message (samples are only ever pushed upwards, so the
+  // rate can never go negative) but settled against the message's final
+  // usage.output at message_end, which may step it DOWN when the char
+  // estimate overshot; frozen holds the settled turn's summary.
   const RATE_WINDOW_MS = 3000;
   let turnStart: number | null = null;
   let elapsedMs = 0;
@@ -441,6 +443,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   let msgStart = 0; // turnTokens when this message started
   let msgCounted = 0; // highest usage.output seen for this message
   let msgEst = 0; // estimate-based tokens for this message
+  let msgChars = 0; // chars buffered for the estimate, reduced by 4 per token
   let msgStreamStart: number | null = null; // first token of this message
   let lastTokT: number | null = null; // time of the most recent token
   let streamMs = 0; // time spent actually receiving tokens (TTFT excluded)
@@ -921,6 +924,7 @@ const strataChips = (): Chip[] => {
     msgStart = 0;
     msgCounted = 0;
     msgEst = 0;
+    msgChars = 0;
     msgStreamStart = null;
     lastTokT = null;
     streamMs = 0;
@@ -980,11 +984,18 @@ const strataChips = (): Chip[] => {
       msgStart = turnTokens;
       msgCounted = 0;
       msgEst = 0;
+      msgChars = 0;
     }
     if (raw > msgCounted) msgCounted = raw;
     if (ev?.type === "text_delta" || ev?.type === "thinking_delta") {
-      // ~4 chars/token estimate for providers that don't stream usage
-      msgEst += Math.ceil(ev.delta.length / 4);
+      // ~4 chars/token estimate for providers that don't stream usage.
+      // Carry the remainder instead of rounding up per delta: token-by-token
+      // streamers (strata sends one token per chunk) emit deltas of 1-8
+      // chars, and ceil(len/4) counted every 5+ char delta as 2 tokens — a
+      // systematic overestimate (~27% on reasoning streams).
+      msgChars += ev.delta.length;
+      msgEst += Math.floor(msgChars / 4);
+      msgChars %= 4;
     }
     // real usage is authoritative when the provider reports it; the
     // char-based estimate only fills in when usage isn't streaming
@@ -1027,8 +1038,22 @@ const strataChips = (): Chip[] => {
 
   // Redraw when the context window or spend changes after each response.
   // Zero the live cache-usage tracker: the completed message is about to be
-  // persisted into the branch, so counting both would double it.
-  pi.on("message_end", async () => {
+  // persisted into the branch, so counting both would double it. Also settle
+  // the turn's token count against the message's final usage.output: providers
+  // that report usage only on the stream's last chunk (strata — pi requests
+  // include_usage and the server sends it in a `choices: []` tail chunk that
+  // pi-ai consumes without emitting an event) never surface it through
+  // message_update, so this is the first moment the authoritative count
+  // exists. It settles DOWN as well as up: the char estimate can overshoot on
+  // dense text, and the monotonic within-message counter would keep the
+  // inflated value for the rest of the turn.
+  pi.on("message_end", async (event) => {
+    const m = (event as any)?.message;
+    if (m?.role === "assistant" && curMsgKey != null) {
+      const mid = m?.responseId ?? m?.timestamp ?? null;
+      const u = m?.usage?.output ?? 0;
+      if (mid === curMsgKey && u > 0) turnTokens = msgStart + u;
+    }
     liveRead = 0;
     livePrompt = 0;
     if (isExpanded()) ensureUsage(uiCtx);
