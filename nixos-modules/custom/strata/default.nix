@@ -202,13 +202,13 @@ in
 
     modelName = lib.mkOption {
       type = lib.types.str;
-      example = "swift-qwen4-35b-a3b-iq3_xxs";
+      example = "qwen4-35b-a3b-gsq-rco-iq3_xxs";
       description = lib.mdDoc "The model id the API reports.";
     };
 
     tokenizer = lib.mkOption {
       type = lib.types.str;
-      example = "/var/lib/strata/packs/swift-qwen4-35b-a3b-iq3_xxs/tokenizer";
+      example = "/var/lib/strata/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs/tokenizer";
       description = lib.mdDoc "The pack's tokenizer directory.";
     };
 

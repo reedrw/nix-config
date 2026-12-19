@@ -6,7 +6,9 @@
 #
 #   strata-qwen4-split    tools/qwen4_split_gguf.py — the 40-block trunk view
 #   strata-iq-pack        tools/iq_pack.py — the expert-index pack (+ tokenizer)
-#   strata-mtp-qwen4-rt   tools/mtp_qwen4_rt.py — the MTP drafter runtime
+#   strata-qwen4-mtp-rt   tools/qwen4_mtp_rt.py — the MTP drafter runtime, from
+#                         the blk.40 draft layer inside a GSQ-RCO shard 1
+#                         (--experts native)
 #   strata-write-profile  the uniform expert profile qwen4_family generates
 #                         (tools/make_profile.py is hard-wired to 48 layers, so
 #                         Qwen4's 40-layer profile comes from write_uniform_profile)
@@ -45,8 +47,8 @@ let
       script = "iq_pack.py";
     }
     {
-      name = "strata-mtp-qwen4-rt";
-      script = "mtp_qwen4_rt.py";
+      name = "strata-qwen4-mtp-rt";
+      script = "qwen4_mtp_rt.py";
     }
   ];
 in
@@ -88,6 +90,13 @@ stdenvNoCC.mkDerivation {
 
     makeWrapper ${lib.getExe python} $out/bin/strata-write-profile \
       --add-flags "$out/lib/strata-write-profile.py"
+
+    # The drafter's token-subset vocabularies (what `strata setup`'s
+    # refresh_draft_vocab copies beside an MTP runtime): the engine reads
+    # draft_vocab.bin when it is there — the English/code subset saves ~110 MiB
+    # of VRAM and answers English/code 1-2% faster.
+    mkdir -p $out/share/strata/data
+    cp ${strataSrc}/terminal/data/draft_vocab*.bin $out/share/strata/data/
 
     runHook postInstall
   '';
