@@ -1,18 +1,22 @@
 { config, pkgs, util, ... }:
 let
   sources = (util.importFlake ./sources).inputs;
-  # Ad blocking and blocked-embed recovery for YouTube embeds, injected
-  # through Phoenix's CEF web view host beside Sunbird's own preload; see
-  # pkgs/better-discord-embeds/ for what and why.
-  phoenix =
-    pkgs.wrapEnv config.programs.nixcord.finalPackage.phoenix {
-      LD_PRELOAD = "${pkgs.better-discord-embeds}/lib/libbetter_discord_embeds.so";
-    };
+  discord-phoenix = pkgs.wrapPackage config.programs.nixcord.finalPackage.phoenix (x: ''
+    #! ${pkgs.runtimeShell} -e
+    preload="${pkgs.better-discord-embeds}/lib/libbetter_discord_embeds.so"
+    if [[ -f /run/wrappers/bin/mullvad-exclude ]]; then
+      exec /run/wrappers/bin/mullvad-exclude env LD_PRELOAD="$preload" ${x} "$@"
+    else
+      exec env LD_PRELOAD="$preload" ${x} "$@"
+    fi
+  '');
 in
 {
   imports = [
     sources.nixcord.homeModules.nixcord
   ];
+
+  home.packages = [ discord-phoenix ];
 
   programs.nixcord = {
     enable = true;
@@ -33,10 +37,6 @@ in
       translate.enable = true;
     };
   };
-
-  home.packages = [
-    (pkgs.mullvadExclude phoenix)
-  ];
 
   custom.persistence.directories = [
     ".local/share/discord-phoenix"
