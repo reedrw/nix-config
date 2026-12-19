@@ -16,7 +16,12 @@
 #     trunk40-GSQ-RCO-IQ3_XXS.gguf                      trunk view    (derived)
 #     mtp-rt-blk40/                                     MTP runtime   (derived, from blk.40 of shard 1)
 #                         + draft_vocab.bin (the English/code draft subset, copied)
+#     dflash2-src/                                      DFlash2 drafter download (config.json,
+#                         model.safetensors; the repo's LICENSE goes beside the pack)
 #     expert-profile-40x256-q4_k_xl.bin                 profile       (derived)
+#   <target>/dflash2/                                   DFlash2 drafter pack (derived)
+#                         qwen4-35b-a3b-dflash2.q4_0-selq4.pack + LICENSE — where the
+#                         server looks for it (the data folder it derives from --pack)
 #   <target>/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs/       expert-index pack (derived)
 
 manifest="${STRATA_MODEL_MANIFEST:?STRATA_MODEL_MANIFEST is not set}"
@@ -155,6 +160,53 @@ if [ -f "$vocab_src" ] && ! cmp -s "$vocab_src" "$mtp_rt/draft_vocab.bin"; then
   install -Dm644 "$vocab_src" "$mtp_rt/draft_vocab.bin"
 fi
 
+# --- derived: the DFlash2 drafter pack (RadixArk/Qwen4-35B-A3B-Dflash2) -------
+
+# The server finds the pack by deriving the model data folder from --pack (the
+# folder above packs/ — this target) and looking under <target>/dflash2/; the
+# engine reads the Q4_0-selector conversion (405 MiB of VRAM, against the MTP
+# layer's 541 + 69). Built the way upstream's fetch builds it: pack the pinned
+# safetensors into the Q4_0 runtime, verify it, convert the selector codebooks,
+# verify the conversion. The raw download stays (a re-run re-packs without it);
+# it can be deleted once the pack verifies.
+
+df2_dir="$target/$(jq -r '.dflash2.dir' "$manifest")"
+df2_pack="$df2_dir/$(jq -r '.dflash2.packFile' "$manifest")"
+df2_pack_size="$(jq -r '.dflash2.packSize' "$manifest")"
+df2_pack_sha="$(jq -r '.dflash2.packSha256' "$manifest")"
+df2_q4_size="$(jq -r '.dflash2.q4PackSize' "$manifest")"
+df2_q4_sha="$(jq -r '.dflash2.q4PackSha256' "$manifest")"
+df2_st="$target/$(dest_of df2Weights)"
+df2_cfg="$target/$(dest_of df2Config)"
+
+if ok_sha "$df2_pack" "$df2_pack_sha"; then
+  log "dflash2 pack: already present"
+else
+  log "dflash2 pack: packing the drafter out of the pinned safetensors"
+  mkdir -p "$df2_dir"
+  tmp_q4="$df2_dir/.q4_0-intermediate.pack"
+  tmp_selq4="$df2_dir/.selq4-intermediate.pack"
+  rm -f "$tmp_q4" "$tmp_selq4"
+
+  strata-dflash2-pack "$df2_st" "$df2_cfg" "$tmp_q4" --q4_0 \
+    || { rm -f "$tmp_q4" "$tmp_selq4"; die "dflash2 pack: the Q4_0 pack step failed"; }
+  if ! ok_size "$tmp_q4" "$df2_q4_size" || ! ok_sha "$tmp_q4" "$df2_q4_sha"; then
+    rm -f "$tmp_q4" "$tmp_selq4"
+    die "dflash2 pack: the Q4_0 intermediate does not verify"
+  fi
+
+  strata-dflash2-pack --convert-selector "$tmp_q4" "$tmp_selq4" \
+    || { rm -f "$tmp_q4" "$tmp_selq4"; die "dflash2 pack: the selector conversion failed"; }
+  if ! ok_size "$tmp_selq4" "$df2_pack_size" || ! ok_sha "$tmp_selq4" "$df2_pack_sha"; then
+    rm -f "$tmp_q4" "$tmp_selq4"
+    die "dflash2 pack: the converted pack does not verify"
+  fi
+
+  mv "$tmp_selq4" "$df2_pack"
+  rm -f "$tmp_q4"
+  log "dflash2 pack: verified"
+fi
+
 # --- derived: the uniform expert profile ------------------------------------
 
 if ok_sha "$profile" "$profile_sha"; then
@@ -169,5 +221,8 @@ fi
 
 log "making the model files world-readable"
 chmod -R a+rX "$target/models" "$target/packs"
+if [ -d "$target/dflash2" ]; then
+  chmod -R a+rX "$target/dflash2"
+fi
 
 log "done — $target is ready; start the service with: systemctl start strata"

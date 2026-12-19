@@ -245,6 +245,12 @@ in
       description = lib.mdDoc ''
         Which drafter guesses tokens ahead. Unset leaves the choice to the
         server. With `mtp`, the `--mtp` path and `--spec` belong in {option}`args`.
+        With `dflash2` the server rewrites the engine arguments itself at every
+        start (window, confidence and the block-input tap included) and reads the
+        pack from the state directory's `dflash2/` — the folder it derives from
+        {option}`args`' `--pack`; {option}`modelFetch` builds it from the pinned
+        RadixArk weights when the manifest carries one. Keeping `--mtp` in
+        `args` beside it leaves the MTP as the fallback when the pack is missing.
       '';
     };
 
@@ -334,8 +340,9 @@ in
           The script {option}`enable` installs as a one-shot service. It reads
           the pins of ./model-manifest.nix, downloads every file it is missing
           and checks its sha256, then runs Strata's preparation tools to build
-          the trunk view, the expert-index pack, the MTP runtime and the expert
-          profile. Re-running is safe: anything that already verifies is skipped.
+          the trunk view, the expert-index pack, the MTP runtime, the DFlash2
+          drafter pack and the expert profile. Re-running is safe: anything that
+          already verifies is skipped.
         '';
       };
     };
