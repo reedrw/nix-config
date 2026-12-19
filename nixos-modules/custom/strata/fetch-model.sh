@@ -1,7 +1,8 @@
 #! /usr/bin/env bash
 # Fetch and prepare the measured Strata IQ3 model into the state directory.
 # Loaded by custom.strata.modelFetch.package (writeShellApplication), which
-# prepends the exports for STRATA_MODEL_MANIFEST and STRATA_MODEL_TARGET.
+# prepends the exports for STRATA_MODEL_MANIFEST, STRATA_MODEL_TARGET and
+# STRATA_LOOPGUARD_DIR.
 #
 # Everything is pinned: each download is checked against the manifest's sha256
 # and size, and the derived files are built by Strata's own preparation tools
@@ -23,6 +24,7 @@
 #                         qwen4-35b-a3b-dflash2.q4_0-selq4.pack + LICENSE — where the
 #                         server looks for it (the data folder it derives from --pack)
 #   <target>/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs/       expert-index pack (derived)
+#                         tokenizer/chat_template.jinja gets the loop guard (derived step)
 
 manifest="${STRATA_MODEL_MANIFEST:?STRATA_MODEL_MANIFEST is not set}"
 target="${STRATA_MODEL_TARGET:-/var/lib/strata}"
@@ -131,6 +133,29 @@ else
   strata-iq-pack --gguf "$trunk40" --out "$pack" --compat-bf16
   ok_file "$pack/index.txt" || die "pack: iq_pack produced no index.txt"
   ok_file "$pack/tokenizer/vocab.json" || die "pack: no tokenizer built"
+fi
+
+# --- derived: the chat-template loop guard ----------------------------------
+
+# The tokenizer template is the stock Qwen4 template iq_pack exported from the
+# GGUF. The loop guard (apply_loopguard.py + loopguard.patch, vendored beside
+# this script under STRATA_LOOPGUARD_DIR) cuts a replayed thinking block off at
+# the second repeat of one of its short lines, so a looping block cannot
+# propagate into the next one. Idempotent: skipped when the template already
+# carries the guard. The applier places its three insertions by anchor lines and
+# stops without writing if an anchor is missing or ambiguous — a changed
+# template fails the fetch loudly instead of being silently skipped.
+tpl="$pack/tokenizer/chat_template.jinja"
+if [ ! -f "$tpl" ]; then
+  die "chat template: $tpl is missing (the pack's tokenizer step should have built it)"
+elif [[ "$(cat "$tpl")" == *trim_repeats* ]]; then
+  log "chat template: loop guard already present"
+else
+  log "chat template: applying the loop guard"
+  python3 "${STRATA_LOOPGUARD_DIR:?STRATA_LOOPGUARD_DIR is not set}/apply_loopguard.py" "$tpl" "$tpl.guarded" \
+    || die "chat template: the loop guard could not be applied"
+  mv "$tpl.guarded" "$tpl"
+  log "chat template: guarded"
 fi
 
 # --- derived: the MTP drafter runtime (the in-file blk.40 draft layer) -------
