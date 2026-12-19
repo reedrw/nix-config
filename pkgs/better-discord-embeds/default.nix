@@ -3,7 +3,7 @@
   rustPlatform,
 }:
 rustPlatform.buildRustPackage {
-  pname = "youtube-embed-frames";
+  pname = "better-discord-embeds";
   version = "0.1.0";
 
   src = lib.fileset.toSource {
@@ -16,7 +16,7 @@ rustPlatform.buildRustPackage {
     ];
   };
 
-  cargoHash = "sha256-CePBFpZY755lmmu4S49A+SUIom/1xckHSosqyRNz2UI=";
+  cargoHash = "sha256-k8TkP7fOB/pDzvM/TwNiNnEaLzFHGk2yswR+j+cA7Wk=";
 
   cargoBuildFlags = [ "--lib" ];
   doCheck = false;
@@ -25,7 +25,7 @@ rustPlatform.buildRustPackage {
   strictDeps = true;
 
   meta = {
-    description = "YouTube embed frame scripts for Discord Phoenix's CEF web view host";
+    description = "Ad blocking and blocked-embed recovery for YouTube embeds in Discord Phoenix's CEF web view host";
     platforms = [ "x86_64-linux" ];
     sourceProvenance = [ lib.sourceTypes.fromSource ];
   };

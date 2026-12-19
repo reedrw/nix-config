@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "better-discord-embeds"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -96,14 +104,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "youtube-embed-frames"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde_json",
-]
 
 [[package]]
 name = "zmij"
