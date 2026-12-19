@@ -137,6 +137,7 @@ let
         pkgs.curl
         pkgs.jq
         pkgs.coreutils
+        pkgs.diffutils
         pkgs.python3
       ];
       text = header + builtins.readFile ./fetch-model.sh;
