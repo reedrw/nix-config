@@ -36,8 +36,6 @@
     acpilight.enable = true;
   };
 
-  programs.persist-path-manager.enable = false;
-
   custom = {
     copyPersistPaths = true;
     persistDir = "/var/persist";
