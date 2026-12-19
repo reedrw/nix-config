@@ -107,11 +107,27 @@ let
   modelManifestJson = pkgs.writeText "strata-model-manifest.json" (
     builtins.toJSON (import ./model-manifest.nix)
   );
+  # The chat-template loop guard, vendored byte-for-byte from
+  # clothes-pin/Qwen4-35B-A3B-NVFP4-Strata's chat-template/ directory:
+  #   apply_loopguard.py  sha256 a360b772d7ec0858d99a86351b088152ef7f4116cb6ea7d354114f5ae2566dbf
+  #   loopguard.patch     sha256 d55125c2aecff090974866daebac93e149fba1c5300e289db5271ebf86f68081
+  # The applier reads the patch from its own directory. fetch-model.sh runs it
+  # on the pack's tokenizer template — the stock Qwen4 template iq_pack
+  # exported from the GGUF — cutting a replayed thinking block off at the
+  # second repeat of one of its short lines, so a looping block cannot
+  # propagate into the next one.
+  loopguardDir = pkgs.runCommand "strata-loopguard" { }
+    ''
+      mkdir -p $out
+      cp ${./apply_loopguard.py} $out/apply_loopguard.py
+      cp ${./loopguard.patch} $out/loopguard.patch
+    '';
   modelFetchScript =
     let
       header = ''
         export STRATA_MODEL_MANIFEST=${lib.escapeShellArg modelManifestJson}
         export STRATA_MODEL_TARGET="''${STRATA_MODEL_TARGET:-${stateDir}}"
+        export STRATA_LOOPGUARD_DIR=${lib.escapeShellArg loopguardDir}
       '';
     in
     pkgs.writeShellApplication {
@@ -121,6 +137,7 @@ let
         pkgs.curl
         pkgs.jq
         pkgs.coreutils
+        pkgs.python3
       ];
       text = header + builtins.readFile ./fetch-model.sh;
     };
@@ -341,8 +358,9 @@ in
           the pins of ./model-manifest.nix, downloads every file it is missing
           and checks its sha256, then runs Strata's preparation tools to build
           the trunk view, the expert-index pack, the MTP runtime, the DFlash2
-          drafter pack and the expert profile. Re-running is safe: anything that
-          already verifies is skipped.
+          drafter pack and the expert profile, and applies the chat-template
+          loop guard to the pack's tokenizer template. Re-running is safe:
+          anything that already verifies is skipped.
         '';
       };
     };
