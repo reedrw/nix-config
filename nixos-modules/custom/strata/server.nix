@@ -8,11 +8,15 @@
 # module generates, so this package carries no GPU code of its own; the
 # LD_LIBRARY_PATH the wrapper adds exists for engines downloaded as prebuilt
 # programs (which need the driver's libcuda), and is inert for the Nix-built
-# engine this module uses.
+# engine this module uses. TEXTUAL_COLOR_SYSTEM defaults to "standard" so the
+# monitor's terminal theme emits ANSI SGR codes the terminal's own palette
+# paints; set it in the environment to override (e.g. truecolor for the hex
+# dark/light themes).
 {
   lib,
   stdenv,
   makeWrapper,
+  patch,
   python3,
   zlib,
   strataSrc,
@@ -65,13 +69,16 @@ stdenv.mkDerivation {
       ]);
   };
 
-  nativeBuildInputs = [ makeWrapper ];
+  nativeBuildInputs = [ makeWrapper patch ];
 
   dontConfigure = true;
   dontBuild = true;
 
   installPhase = ''
     runHook preInstall
+    # Local patch: the `terminal` theme (the default) paints the views with the
+    # terminal's own ANSI palette instead of hardcoded hex pastels.
+    patch -p1 < ${./ansi-theme.patch}
     mkdir -p $out/share/strata
     cp -a . $out/share/strata
     # The released Terminal carries a private interpreter in `python/` and a
@@ -103,6 +110,7 @@ STRATA-ZSH-TAIL
   postFixup = ''
     makeWrapper ${lib.getExe python} $out/bin/strata \
       --add-flags "$out/share/strata/strata.py" \
+      --run 'export TEXTUAL_COLOR_SYSTEM="''${TEXTUAL_COLOR_SYSTEM:-standard}"' \
       --suffix LD_LIBRARY_PATH : "/run/opengl-driver/lib:/run/opengl-driver-32/lib:${
         lib.makeLibraryPath [
           stdenv.cc.cc.lib
