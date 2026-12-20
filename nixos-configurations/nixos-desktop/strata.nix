@@ -1,5 +1,5 @@
 # Strata on this host: QUASAR-QAT's quantization-aware (QAT) IQ3_XXS of
-# UkisAI's Swift fine-tune of Qwen4-35B-A3B, 262K context, CPU vision, drafted
+# UkisAI's Swift fine-tune of Qwen4-35B-A3B, 512K context, CPU vision, drafted
 # with the in-file MTP layer (blk.40, packed into mtp-rt-blk40). The DFlash2
 # pack the fetch still builds into dflash2/ (RadixArk/Qwen4-35B-A3B-Dflash2)
 # stays on disk, unused. The fetch aligns the seven layers whose gate/up expert
@@ -65,7 +65,6 @@
       # engine has no such option.
       "--kv" "nvfp4"
       "--kv-resident" "32768"
-      "--max-context" "262144"
       "--mmap-experts"
       "--ple-io" "direct"
       "--resident-budget-gib" "12"
@@ -75,6 +74,10 @@
       "--ram-keep-gib" "2"
       "--prompt-cache" "2"
     ];
+    # 512K is inside Qwen4's native 1M window: no rope scaling (upstream
+    # #9264 measured YaRN hurting this model; #8373 covers the engine's
+    # false "past the trained 262144" warning).
+    maxContext = 524288;
     # MTP drafting. DFlash2 measured ~81 tok/s against the MTP's ~90 on this
     # card (its draft acceptance is higher, 51% vs 41%, but its window is
     # slower); the fork engine also carries the --mtp/--spec args as written.

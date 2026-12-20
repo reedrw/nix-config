@@ -88,7 +88,10 @@ let
       _: v: v != null
     ) {
         exe = lib.getExe cfg.enginePackage;
-        inherit (cfg) args;
+        args = cfg.args ++ [
+          "--max-context"
+          (toString cfg.maxContext)
+        ];
         # Server-side settings the engine binary knows nothing about: they
         # go in as config keys, not args (args are forwarded to the engine).
         lazy_load = if cfg.lazyLoad then true else null;
@@ -280,6 +283,16 @@ in
         "auto"
       ];
       description = lib.mdDoc "Engine arguments (`strata --help`, or the run config of `strata launch`).";
+    };
+
+    maxContext = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 4096;
+      example = 524288;
+      description = lib.mdDoc ''
+        The served context size: the engine's `--max-context` (the engine's
+        own default is 4096). Its own option so other modules can read it.
+      '';
     };
 
     arch = lib.mkOption {

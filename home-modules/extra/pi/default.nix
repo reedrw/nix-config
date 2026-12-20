@@ -372,7 +372,7 @@ in
                   max = null;
                 };
                 input = [ "text" "image" ];
-                contextWindow = 262144;
+                contextWindow = hosts.nixos-desktop.config.custom.strata.maxContext;
                 maxTokens = 32768;
                 cost = {
                   input = 0;
