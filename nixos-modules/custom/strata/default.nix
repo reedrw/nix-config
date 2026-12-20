@@ -137,18 +137,25 @@ let
   );
   # The chat-template loop guard, vendored byte-for-byte from
   # clothes-pin/Qwen4-35B-A3B-NVFP4-Strata's chat-template/ directory:
-  #   apply_loopguard.py  sha256 a360b772d7ec0858d99a86351b088152ef7f4116cb6ea7d354114f5ae2566dbf
-  #   loopguard.patch     sha256 d55125c2aecff090974866daebac93e149fba1c5300e289db5271ebf86f68081
-  # The applier reads the patch from its own directory. fetch-model.sh runs it
-  # on the pack's tokenizer template — the stock Qwen4 template iq_pack
-  # exported from the GGUF — cutting a replayed thinking block off at the
-  # second repeat of one of its short lines, so a looping block cannot
-  # propagate into the next one.
+  #   loopguard_v2.py      sha256 0d301d745d872c876ae788898083fbe47a717b090e210c73be00c56fbd82e932
+  #   loopguard-v2.patch   sha256 792d1b95d4e7d0170482617098a86e13b7072cc77f618efc6388eeed5acdf340
+  #   loopguard.patch      sha256 d55125c2aecff090974866daebac93e149fba1c5300e289db5271ebf86f68081
+  # (loopguard.patch is v1, kept so a v1-guarded template can be stripped back
+  # to stock on the way to v2.) Upstream ships no v2 template applier —
+  # loopguard_v2.py is the rule's reference and apply_loopguard.py is v1-only
+  # — so apply_loopguard_v2.py is local: the same anchor mechanism, the
+  # official v2 hunks, plus the v1->v2 migration. fetch-model.sh runs it on
+  # the pack's tokenizer template — the stock Qwen4 template iq_pack exported
+  # from the GGUF — cutting a replayed thinking block back to where its loop
+  # began, dropping the short lines that end the kept part and the filler an
+  # earlier block already holds, so a looping block cannot seed the next one.
   loopguardDir = pkgs.runCommand "strata-loopguard" { }
     ''
       mkdir -p $out
-      cp ${./apply_loopguard.py} $out/apply_loopguard.py
+      cp ${./apply_loopguard_v2.py} $out/apply_loopguard_v2.py
+      cp ${./loopguard-v2.patch} $out/loopguard-v2.patch
       cp ${./loopguard.patch} $out/loopguard.patch
+      cp ${./loopguard_v2.py} $out/loopguard_v2.py
     '';
   modelFetchScript =
     let

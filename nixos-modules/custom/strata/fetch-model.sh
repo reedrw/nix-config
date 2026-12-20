@@ -181,18 +181,20 @@ fi
 # --- derived: the chat-template loop guard ----------------------------------
 
 # The tokenizer template is the stock Qwen4 template iq_pack exported from the
-# GGUF. The loop guard (apply_loopguard.py + loopguard.patch, vendored under
-# STRATA_LOOPGUARD_DIR) cuts a replayed thinking block off at the second
-# repeat of one of its short lines. Idempotent; a missing or ambiguous anchor
-# fails the fetch loudly.
+# GGUF. The loop guard v2 (apply_loopguard_v2.py + loopguard-v2.patch, vendored
+# under STRATA_LOOPGUARD_DIR) cuts a replayed thinking block back to where its
+# loop began, drops the short lines that end the kept part, and drops a short
+# line an earlier replayed block already holds; a v1-guarded template is
+# migrated in place. Idempotent; a missing or ambiguous anchor fails the fetch
+# loudly.
 tpl="$pack/tokenizer/chat_template.jinja"
 if [ ! -f "$tpl" ]; then
   die "chat template: $tpl is missing (the pack's tokenizer step should have built it)"
-elif [[ "$(cat "$tpl")" == *trim_repeats* ]]; then
-  log "chat template: loop guard already present"
+elif grep -q "guard_thinking" "$tpl"; then
+  log "chat template: loop guard v2 already present"
 else
-  log "chat template: applying the loop guard"
-  python3 "${STRATA_LOOPGUARD_DIR:?STRATA_LOOPGUARD_DIR is not set}/apply_loopguard.py" "$tpl" "$tpl.guarded" \
+  log "chat template: applying the loop guard v2"
+  python3 "${STRATA_LOOPGUARD_DIR:?STRATA_LOOPGUARD_DIR is not set}/apply_loopguard_v2.py" "$tpl" "$tpl.guarded" \
     || die "chat template: the loop guard could not be applied"
   mv "$tpl.guarded" "$tpl"
   log "chat template: guarded"
