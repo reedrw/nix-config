@@ -6,8 +6,8 @@ Commit the current changes following this repo's commit conventions.
 
 **Format:** `scope(path): description`
 
-- **scope** — top-level directory: `home-modules`, `nixos-modules`, `pkgs`, `home-configurations`, `nixos-configurations`, `repo`, `actions` (for `.github/workflows`), `treewide`
-- **path** — subdir in parens using `/` separators; omit for `treewide`
+- **scope** — top-level directory: `home-modules`, `nixos-modules`, `pkgs`, `home-configurations`, `nixos-configurations`, `repo`, `actions` (for `.github/workflows`), `AGENTS` (for root `AGENTS.md` — not `treewide`), `treewide`
+- **path** — subdir in parens using `/` separators; omit for `treewide` and `AGENTS`
 - **description** — lowercase imperative, no period
 
 Examples:

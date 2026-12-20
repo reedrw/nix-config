@@ -140,27 +140,7 @@ Every indexed attribute/version pair is browsable at <https://nixmultiverse.com/
 Always use the `/commit` skill when committing in this repo.
 
 ### Build and switch with `ldp`
-`ldp` is the one and only canonical way to deploy a config in this repo. Do not use `nixos-rebuild switch` or `home-manager switch`.
-
-### Querying machine config
-Prefer `nix eval` over reading source files to answer questions about configuration. Examples:
-
-```sh
-# What packages are installed for a user?
-nix eval .#homeConfigurations."reed@nixos-desktop".config.home.packages --apply 'ps: map (p: p.name) ps' --json
-
-# Is a NixOS option enabled?
-nix eval .#nixosConfigurations.nixos-desktop.config.services.openssh.enable
-
-# What value does an option have?
-nix eval .#nixosConfigurations.nixos-desktop.config.networking.hostName
-```
-
-### Resolving a package's store path
-
-```sh
-nix eval nixpkgs#<package> --apply 'p: p.outPath' --raw
-```
+`ldp` is the one and only canonical way to deploy a config in this repo. Do not use `nixos-rebuild switch` or `home-manager switch`. It requires root: if a config needs deploying, ask the user to run `ldp` — do not run it yourself.
 
 ### Nix language bans (enforced by pre-commit hooks)
 
