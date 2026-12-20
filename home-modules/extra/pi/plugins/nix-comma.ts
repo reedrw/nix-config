@@ -106,39 +106,6 @@ type AttrResolution =
 	| { kind: "missing" }
 	| { kind: "failed"; detail: string };
 
-// /nix/store fence: broad searches over the store are blocked once per
-// session with a pointer to evaluation-based lookup. Even when a scan runs
-// fast (narrow store globs do), the answer is misleading — hashes are
-// unordered, so the picked path may be a stale or wrong build — and
-// full-store greps over 200k+ paths genuinely grind. A second attempt is
-// allowed through for the rare case where evaluation genuinely can't answer
-// the query. Targeted access to a specific store path is never blocked.
-// Heredoc bodies are stripped before matching, so a command that merely
-// MENTIONS /nix/store inside a written script isn't mistaken for a search.
-const SEARCH_TOOL_WORD = /\b(?:find|grep|egrep|fgrep|rg|ripgrep|fd|fdfind|tree|ls)\b/;
-const STORE_ROOT_TOKEN = /\/nix\/store\/?(?=\s|$|["')\]])/;
-const STORE_GLOB_TOKEN = /\/nix\/store\/\*/;
-const QUOTED_STRING = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g;
-// Body runs from the <<[-]'DELIM' marker line to the line that is just the
-// delimiter (leading tabs allowed — bash strips them for <<-). Unmatched or
-// never-terminated bodies are left in place — the fallback then over-blocks
-// at worst, never under-blocks a real search.
-const HEREDOC_BODY = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n[ \t]*\1[ \t]*(?:\n|$)/g;
-
-function isStoreRootSearch(command: string): boolean {
-	for (const segment of command.split(/[;&|]+/)) {
-		// Strip heredoc bodies first (they can contain quotes and store paths
-		// that are data, not a search target), then quoted substrings, so
-		// patterns that merely mention /nix/store (`rg '/nix/store' .agents/`)
-		// aren't mistaken for store searches.
-		const bare = segment.replace(HEREDOC_BODY, "\n").replace(QUOTED_STRING, " ");
-		if (SEARCH_TOOL_WORD.test(bare) && (STORE_ROOT_TOKEN.test(bare) || STORE_GLOB_TOKEN.test(bare))) {
-			return true;
-		}
-	}
-	return false;
-}
-
 // pi.exec is buffer-only, so builds that show progress spawn the process
 // directly and tail its output into the widget above the editor (the custom
 // statusline footer doesn't render setStatus entries, so a widget is the one
@@ -490,9 +457,6 @@ export default function nixCommaExtension(pi: ExtensionAPI) {
 	const stillFailingNotified = new Set<string>();
 	// Names already answered with a probe-availability note (once per session).
 	const checkNotified = new Set<string>();
-	// True once the /nix/store search fence has blocked a command this session;
-	// later store searches pass through.
-	let storeSearchWarned = false;
 	const inFlight = new Map<string, Promise<Outcome>>();
 
 	// nix-locate isn't on the global PATH here; cache how to invoke it.
@@ -681,20 +645,7 @@ export default function nixCommaExtension(pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event) => {
 		if (event.systemPrompt.includes(MARKER)) return;
 		return {
-			systemPrompt: `${event.systemPrompt}\n\n## Missing commands\n\nCommands that are not installed on this machine fail with "command not found". When that happens, an extension automatically finds the binary in the nix-index database, builds it, and prepends its bin directory to PATH for the rest of the session — the tool result will say so. Simply re-run the command; do not apologize, install anything, or give up. If a tool result lists several candidate attrs, pick the variant you need with the nix_provision tool before re-running. Failed existence checks (which, command -v, type) are answered with availability info instead — nothing is provisioned until you call nix_provision. Broad searches over /nix/store are blocked once per session (allowed on retry) — store hashes are unordered, so a scan can't tell which build is current; resolve store paths with \`nix eval\` instead.`,
-		};
-	});
-
-	// /nix/store fence: refuse the first broad store search of the session,
-	// point at evaluation-based lookup, then allow retries through.
-	pi.on("tool_call", async (event) => {
-		if (event.toolName !== "bash" || storeSearchWarned) return undefined;
-		const command = String((event.input as { command?: unknown }).command ?? "");
-		if (!isStoreRootSearch(command)) return undefined;
-		storeSearchWarned = true;
-		return {
-			block: true,
-			reason: `${MARKER} /nix/store hashes are unordered — a scan can't tell which build is current or what version it holds. Resolve store paths by evaluation instead: \`nix eval nixpkgs#<package> --apply 'p: p.outPath' --raw\`. If evaluation can't answer this, re-run the same command — the second attempt is allowed through.`,
+			systemPrompt: `${event.systemPrompt}\n\n## Missing commands\n\nCommands that are not installed on this machine fail with "command not found". When that happens, an extension automatically finds the binary in the nix-index database, builds it, and prepends its bin directory to PATH for the rest of the session — the tool result will say so. Simply re-run the command; do not apologize, install anything, or give up. If a tool result lists several candidate attrs, pick the variant you need with the nix_provision tool before re-running. Failed existence checks (which, command -v, type) are answered with availability info instead — nothing is provisioned until you call nix_provision.`,
 		};
 	});
 
