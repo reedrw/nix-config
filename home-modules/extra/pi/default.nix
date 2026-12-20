@@ -247,7 +247,7 @@ let
     lastChangelogVersion = pkgs.pi-bolt.piVersion;
     defaultProvider = "strata";
     defaultModel = "qwen4-35b-a3b";
-    defaultThinkingLevel = "high";
+    defaultThinkingLevel = "xhigh";
     theme = "stylix";
     tuiMode = "fullscreen";
     # Enable the built-in codemode extension next to the default tools
