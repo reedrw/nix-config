@@ -4,26 +4,14 @@
 # tl;dr: `./typecheck.sh` must be clean. Any error it prints is yours.
 #
 # Runtime never uses this: pi's extension loader (jiti) aliases
-# @earendil-works/* to its own modules and neither Pi-Bolt nor the nix pi
-# package ships node_modules (see default.nix). tsc, however, needs real files
-# on disk, so this rebuilds an untracked node_modules of symlinks into Pi's npm
-# tree:
-#
-#   - every entry of Pi's bundled node_modules/* (typebox, zod, …)
-#   - @earendil-works/pi-coding-agent -> the package root (pi-monorepo)
-#   - @earendil-works/<pkg> -> each bundled package (pi-tui, pi-ai,
-#     pi-agent-core, …). These matter: type-only imports like
-#     `AssistantMessage` from @earendil-works/pi-ai silently become `any`
-#     when the package is missing, which turns into a cascade of
-#     "implicitly has an 'any' type" errors at the use sites.
-#
-# The dir must be REAL (symlinking node_modules itself breaks resolution), and
-# @earendil-works/ must be a real dir too (pi-coding-agent has no entry in the
-# store's @earendil-works dir). Re-run whenever Pi is updated.
-#
-# The tree comes from $PI_CODING_AGENT_MONOREPO (the repo dev shell points it at
-# nixpkgs' pi-coding-agent, since the CLI on PATH is Pi-Bolt); otherwise it is
-# taken from the `pi` npm package first on PATH.
+# @earendil-works/* to its own modules and the nix package ships no
+# node_modules. tsc needs real files on disk, so this rebuilds an untracked
+# node_modules of symlinks into Pi's npm tree — every bundled
+# @earendil-works/* package linked, because a missing one silently turns
+# type-only imports into `any` and cascades into TS7006 at the use sites. The
+# dir and its @earendil-works/ must be REAL (symlinks break resolution). Re-run
+# whenever Pi is updated; the tree comes from $PI_CODING_AGENT_MONOREPO, else
+# the `pi` npm package first on PATH.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 

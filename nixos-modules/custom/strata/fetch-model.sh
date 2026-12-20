@@ -116,18 +116,14 @@ mtp_rt="$mdir/mtp-rt-blk40"
 
 # --- derived: the gate/up alignment (llama-quantize) -------------------------
 
-# QUASAR's QAT allocation is per tensor and sets ffn_gate_exps.weight to a
-# different type than ffn_up_exps.weight on seven layers; iq_pack and the
-# engine's native expert format need one type for the gate+up pair, and the
-# packer refuses such a layer ("gate and up differ in type"). llama-quantize
-# rewrites exactly those seven gate tensors to their up tensor's type: the
-# tensor-type file names every tensor of both shards at its current type, and
-# a tensor whose target type equals its current type is copied byte for byte.
-# align.targets (the seven changes, all upgrades) and align.imatrix (the four
-# IQ3_XXS targets, for which llama-quantize demands importance-matrix data —
-# uniform all-ones entries = weights-only quantization) are applied by
-# quasar-align.py, which reads the pinned shards' headers. llama-quantize loads
-# the model whole, so shard 2 must sit beside shard 1 under its split name.
+# QUASAR's QAT allocation sets ffn_gate_exps.weight to a different type than
+# ffn_up_exps.weight on seven layers; the engine's expert formats need one
+# type for the gate+up pair and the packer refuses such layers.
+# llama-quantize rewrites exactly those seven gate tensors to their up tensor's
+# type (align.targets, all upgrades; align.imatrix supplies the importance-
+# matrix data the IQ3_XXS targets demand); quasar-align.py builds the inputs
+# from the pinned shards' headers. Shard 2 must sit beside shard 1 under its
+# split name — llama-quantize loads the model whole.
 aligned_rel="$(jq -r '.model.align.file' "$manifest")"
 aligned_size="$(jq -r '.model.align.size' "$manifest")"
 aligned="$mdir/$aligned_rel"
@@ -185,13 +181,10 @@ fi
 # --- derived: the chat-template loop guard ----------------------------------
 
 # The tokenizer template is the stock Qwen4 template iq_pack exported from the
-# GGUF. The loop guard (apply_loopguard.py + loopguard.patch, vendored beside
-# this script under STRATA_LOOPGUARD_DIR) cuts a replayed thinking block off at
-# the second repeat of one of its short lines, so a looping block cannot
-# propagate into the next one. Idempotent: skipped when the template already
-# carries the guard. The applier places its three insertions by anchor lines and
-# stops without writing if an anchor is missing or ambiguous — a changed
-# template fails the fetch loudly instead of being silently skipped.
+# GGUF. The loop guard (apply_loopguard.py + loopguard.patch, vendored under
+# STRATA_LOOPGUARD_DIR) cuts a replayed thinking block off at the second
+# repeat of one of its short lines. Idempotent; a missing or ambiguous anchor
+# fails the fetch loudly.
 tpl="$pack/tokenizer/chat_template.jinja"
 if [ ! -f "$tpl" ]; then
   die "chat template: $tpl is missing (the pack's tokenizer step should have built it)"
@@ -234,13 +227,11 @@ fi
 
 # --- derived: the DFlash2 drafter pack (RadixArk/Qwen4-35B-A3B-Dflash2) -------
 
-# The server finds the pack by deriving the model data folder from --pack (the
-# folder above packs/ — this target) and looking under <target>/dflash2/; the
-# engine reads the Q4_0-selector conversion (405 MiB of VRAM, against the MTP
-# layer's 541 + 69). Built the way upstream's fetch builds it: pack the pinned
-# safetensors into the Q4_0 runtime, verify it, convert the selector codebooks,
-# verify the conversion. The raw download stays (a re-run re-packs without it);
-# it can be deleted once the pack verifies.
+# The server finds the pack under <target>/dflash2/ (derived from --pack);
+# the engine reads the Q4_0-selector conversion (405 MiB of VRAM, against the
+# MTP layer's 541 + 69). Built the way upstream's fetch builds it: pack the
+# pinned safetensors, verify, convert the selector codebooks, verify. The raw
+# download can be deleted once the pack verifies.
 
 df2_dir="$target/$(jq -r '.dflash2.dir' "$manifest")"
 df2_pack="$df2_dir/$(jq -r '.dflash2.packFile' "$manifest")"

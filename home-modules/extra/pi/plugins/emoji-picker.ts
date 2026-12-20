@@ -1,32 +1,15 @@
-// Chat-style emoji picker for the pi editor.
-//
-// Typing ":" pops a fuzzy emoji search above the editor (a widget, the same
-// slot pi renders extension widgets in — aboveEditor). Typing filters live;
-// the search text stays in the editor. Results are ordered by most frequently
-// picked (counts persist across restarts in extension-data/);
-// ties and never-picked emojis keep emojilib's canonical order. While the
-// popup is open, Tab and Enter
-// replace ":query" with the selected emoji (without submitting the message —
-// the key is consumed before the editor sees it), Escape dismisses, and
-// arrows up/down move the selection through ALL results, scrolling a
-// MAX_ROWS-tall window when the selection passes its edge. Underscores in
-// the query match the spaces the dataset's keywords use. Space inserts
-// normally, breaks the ":query" match, and the popup closes.
+// Chat-style emoji picker for the pi editor: typing ":" pops a fuzzy search
+// above the editor, ordered by most frequently picked (counts persist across
+// restarts in extension-data/); ties and never-picked emojis keep emojilib's
+// canonical order.
 //
 // Input is observed via ctx.ui.onTerminalInput as a NON-CONSUMING listener:
 // the TUI input loop returns on { consume: true } before its own
-// requestImmediateRender, so any repaint we cause must be requested
-// ourselves (tui.requestRender() from the deferred recompute). The popup
-// therefore lives one setTimeout(0) behind keystrokes — invisible at
-// typing speed, and it sees post-input editor state.
+// requestImmediateRender, so repaints must be requested ourselves.
 //
-// Emoji data: emojilib (https://github.com/muan/emojilib), fetched at
-// session start from unpkg's @latest dist file. The response's
-// Last-Modified/ETag are cached alongside the compiled dataset and replayed
-// as conditional-request headers, so steady-state sessions get a 304 and no
-// re-parse. Offline or before the first successful fetch, a cached copy is
-// used when present; with neither, the picker stays dormant (":" types
-// normally).
+// Emoji data: emojilib, fetched at session start from unpkg's @latest dist
+// with Last-Modified/ETag conditional requests; offline, a cached copy is
+// used, and with neither the picker stays dormant.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -224,11 +207,9 @@ function noteEmojiUse(emoji: string): void {
 // dataset order — and the dataset is emojilib's canonical, category-grouped
 // order. Same here: every query token must appear as a substring of the
 // entry's search string (name + keywords, lowercased, underscores → spaces);
-// matches are then ordered by pick frequency (most picked first), with ties
-// and never-picked emojis keeping emojilib order via a stable sort. So "smile"
-// lists the smileys you actually use at the top instead of ranking an obscure
-// exact-keyword match above them. Query tokens also fold underscores to
-// spaces, so typing "grinning_face" matches the same way the dataset side does.
+// matches are ordered by pick frequency, with ties and never-picked emojis
+// keeping emojilib order via a stable sort; underscores fold to spaces so
+// "grinning_face" matches the dataset side the same way.
 function queryTokens(query: string): string[] {
 	return query
 		.split(/[\s/]+/)

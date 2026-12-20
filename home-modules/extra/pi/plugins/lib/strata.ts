@@ -4,10 +4,8 @@
 // --json` prints at GET {root}/v1/telemetry, so neither consumer needs the
 // strata CLI at runtime.
 //
-// This lib is instantiated once per importing extension entry, so ALL
-// cross-extension state lives on globalThis ("__piStrata*" keys): the
-// telemetry cache, the unit-availability cache, and the up-probe memo.
-// /reload keeps globalThis, so state survives reloads.
+// Instantiated once per importing extension entry, so ALL cross-extension
+// state lives on globalThis ("__piStrata*" keys); /reload keeps it.
 
 import { execFileSync } from "node:child_process";
 
@@ -39,17 +37,11 @@ export function strataRoot(model: StrataModelLike | undefined): string | null {
 
 // ── telemetry cache ─────────────────────────────────────────
 //
-// One cache entry (root + last snapshot + loading flag), refreshed at most
-// every TELEMETRY_TTL_MS. onDone fires after a load settles so callers can
-// repaint; a fresh-cache hit skips the fetch AND the callback.
-//
-// TWO endpoints feed the cache, because neither alone tells the whole story:
-// /v1/telemetry carries the server state, RAM/VRAM and recent requests, but
-// its per-request rows only fill in prompt_read on batch-slot engines — on a
-// single-slot server they stay "admitted" for the whole prefill. /metrics's
-// `live` view is what updates prompt_read/prompt_total in real time, so the
-// prefill meter reads from there. The metrics fetch failing (old server,
-// transient) must not lose the telemetry half.
+// One cache entry, refreshed at most every TELEMETRY_TTL_MS. TWO endpoints
+// feed it: /v1/telemetry (server state, RAM/VRAM; per-request rows stay
+// "admitted" for the whole prefill on single-slot engines) and /metrics's
+// `live` view (prompt_read/prompt_total in real time — the prefill meter's
+// source). A metrics failure must not lose the telemetry half.
 
 export interface StrataTelemetry {
 	root: string;
@@ -72,22 +64,16 @@ export function strataLive(): any | null {
 	return telemetryCache()?.live ?? null;
 }
 
-// Snap the cached live view to idle when pi knows the engine is idle without
-// waiting for a poll: at run settle (or when a tool takes over) the run's
-// request is complete server-side and the engine stays idle until the next
-// one, so the chip can flip to IDLE on this very render instead of lingering
-// on GENERATING until the next poll catches up. The next poll overwrites the
-// snap with the authoritative value.
+// Snap the cached live view to idle at run settle: the run's request is
+// complete server-side, so the chip flips to IDLE this render; the next poll
+// overwrites the snap.
 export function strataSnapIdle(): void {
 	const c = telemetryCache();
 	if (c?.live) c.live = { ...c.live, state: "idle", queued: 0 };
 }
 
-// The mirror of strataSnapIdle for the moment the next request is known to
-// be on its way (a tool finished; its result goes back to the model right
-// after): snap the chip to READING immediately, bar and all. The bar is
-// faked at 0% against the last request's prompt totals — the next prompt is
-// about that size — until the poll brings the real numbers.
+// Mirror of strataSnapIdle for when the next request is known to be on its
+// way: snap to READING immediately, bar faked at 0% until the poll lands.
 export function strataSnapReading(): void {
 	const c = telemetryCache();
 	if (!c?.live) return;
@@ -139,8 +125,7 @@ export function ensureStrataTelemetry(root: string, onDone: () => void, force = 
 
 // Prefill progress from the /metrics live view: the server marks the engine
 // "reading" while it works through the prompt, with prompt_read/prompt_total
-// counting the freshly-read tokens against the whole prompt (cache hits are
-// not re-read, so reused tokens are already out of prompt_total). prompt_read
+// counting the freshly-read tokens against the whole prompt. prompt_read
 // lags one engine tick behind the state flip (null for a moment); treat that
 // as 0% so the meter shows from the first sample. Null when nothing is in
 // prefill.
@@ -157,13 +142,11 @@ export function strataPrefill(live: any): { pct: number; read: number; total: nu
 }
 
 // The engine's state, mirroring what `strata monitor` shows: IDLE, READING
-// (prefill), GENERATING, QUEUED (requests waiting for a slot) — plus the
-// lazy-load pair: UNLOADED (the model is not resident) and STARTING (a load
-// is in flight). The /metrics live view says "unloaded" both while the model
-// sits unloaded and while the engine boots, so the two are told apart by
-// requests waiting on the engine (queued/active — a load only happens because
-// a request asked for it). The caller renders ERROR itself when the server is
-// unreachable (no snapshot at all).
+// (prefill), GENERATING, QUEUED, UNLOADED (the model is not resident) and
+// STARTING (a load is in flight). /metrics says "unloaded" both while the
+// model sits unloaded and while the engine boots — told apart by requests
+// waiting on the engine. The caller renders ERROR when the server is
+// unreachable.
 export function strataEngineState(
 	data: any,
 	live: any,
@@ -188,16 +171,12 @@ export function strataEngineState(
 
 // ── asserting an in-flight lazy load ─────────────────────────────
 //
-// The queue-count heuristic above only catches a load while requests wait on
-// the engine's fifo, which for a lone pi request is a microsecond window: the
-// server drops its queue count the moment the loading thread takes the fifo,
-// so a model loading looks exactly like sitting unloaded on the wire
-// (busy=false, queued=0, loaded=false — terminal/serve/server.py load()).
-// The load itself need not be guessed at, though: every generation request
-// against an unloaded model loads it. So while a pi run is live
-// (agent_start..agent_settled), an "unloaded" reading means the run's next
-// request is loading or about to — assert STARTING locally. No false
-// positive: a resident model never reads "unloaded".
+// The queue-count heuristic only catches a load while requests wait on the
+// fifo — for a lone pi request that is a microsecond window, so a loading
+// model looks unloaded on the wire (busy=false, queued=0, loaded=false —
+// terminal/serve/server.py load()). Every generation request against an
+// unloaded model loads it, so while a pi run is live an "unloaded" reading
+// means the next request is loading: assert STARTING locally.
 export function strataRunLiveSet(on: boolean): void {
 	gt_.__piStrataRunLive = on;
 }

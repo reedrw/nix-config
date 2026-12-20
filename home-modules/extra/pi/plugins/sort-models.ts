@@ -1,30 +1,17 @@
 // Sort pi's /model selector by most recently used.
 //
-// pi's built-in ModelSelectorComponent sorts by: current model, then default
-// model, then provider name. There is no extension event for the selector's
-// ordering, so this patches ModelSelectorComponent.prototype.sortModels —
-// the loader's jiti alias table resolves @earendil-works/pi-coding-agent to
-// pi's own module instance, so the patch reaches the real class (same
-// technique as custom-ui.ts). The replacement keeps the current model pinned
-// first and orders everything else by recency; never-used models fall back
-// to provider/id alphabetical order.
+// pi's built-in ModelSelectorComponent sorts by current model, default model,
+// then provider name, with no extension event for ordering; this patches
+// ModelSelectorComponent.prototype.sortModels — the loader's jiti alias table
+// resolves @earendil-works/pi-coding-agent to pi's own module instance, so the
+// patch reaches the real class. The replacement keeps the current model pinned
+// first and orders the rest by recency; never-used models fall back to
+// provider/id order. The `/model <prefix>` popup gets the same treatment via
+// ctx.ui.addAutocompleteProvider().
 //
-// The editor's `/model <prefix>` argument popup is covered too: its items
-// come from the built-in CombinedAutocompleteProvider in fuzzy-score order,
-// so a wrapper registered via ctx.ui.addAutocompleteProvider() reorders them
-// by recency (fuzzy relevance still decides which models match; unused
-// matches keep their fuzzy order at the end). Wrappers are cleared and
-// re-applied on every extension rebind, so registration belongs in
-// session_start.
-//
-// Usage is tracked on model_select (every source, including "restore" — a
-// resumed session is using that model now) and seeded from ctx.model at
-// session_start. History persists across restarts in
-// ~/.pi/agent/extension-data/recent-models.json (capped at MAX_ENTRIES).
-//
-// /reload rebinding creates a fresh module instance, so the recency state
-// lives on globalThis (the patched prototype keeps whichever closure the
-// FIRST instance installed) and is read fresh on every sort.
+// Usage is tracked on model_select and seeded from ctx.model at session_start;
+// history persists in extension-data/recent-models.json. /reload creates a
+// fresh module instance, so recency state lives on globalThis.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

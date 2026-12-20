@@ -1,22 +1,14 @@
 // Pin an OpenRouter model to a specific upstream provider.
 //
-// OpenRouter routes a model across upstreams (DeepInfra, Fireworks, …) that
-// differ in price, quantization, uptime, throughput and data policy. This
-// extension pins the current model to one upstream: every subsequent
-// request for that model is sent with
+// OpenRouter routes a model across upstreams that differ in price,
+// quantization, uptime, throughput and data policy. Pinning sends every
+// subsequent request for the model with
 //   `provider: { order: [slug], allow_fallbacks: false }`
-// so a dead pinned provider errors instead of silently re-routing — which
-// is what "pin" should mean. The choice persists across restarts in
-// ~/.pi/agent/extension-data/openrouter-pins.json.
+// so a dead pinned provider errors instead of silently re-routing; the
+// choice persists across restarts in extension-data/openrouter-pins.json.
 //
-// /pin-provider opens the provider table (price, quantization, uptime,
-// tok/s, data retention — sortable by column, click a header or press 1-8).
-// The statusline's routing line links to the same dialog via this lib.
-//
-// Self-contained apart from ./lib/openrouter.ts (all state and data
-// plumbing) and ./lib/custom-ui.ts (OSC 8 openUrl patch — without it the
-// clickable headers are inert, but /pin-provider and the injection still
-// work). State survives /reload; pins survive restarts.
+// Needs ./lib/openrouter.ts (state and data plumbing) and ./lib/custom-ui.ts
+// (the OSC 8 openUrl patch the clickable headers need).
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { installPinActions, openPinDialog, orPins, setSharedUiCtx } from "./lib/openrouter.ts";

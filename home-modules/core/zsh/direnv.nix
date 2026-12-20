@@ -29,16 +29,12 @@ in
         hide_env_diff = true;
         load_dotenv = true;
       };
-      # direnv-instant disables direnv's own zsh hook via mkForce only when its
-      # integration is enabled; disable it explicitly so HM doesn't add the slow
-      # standard `direnv hook zsh` instead.
+      # direnv-instant mkForces direnv's own hook only while its integration is
+      # enabled; without this, HM adds the slow standard `direnv hook zsh`.
       enableZshIntegration = false;
     };
     direnv-instant = {
       enable = true;
-      # Use the pre-baked hook script instead of the
-      # `eval "$(direnv-instant hook zsh)"` that direnv-instant would append
-      # to programs.zsh.initContent.
       enableZshIntegration = false;
     };
     zsh.initContent = lib.mkAfter ''

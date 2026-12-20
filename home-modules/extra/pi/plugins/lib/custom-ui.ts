@@ -33,8 +33,8 @@ const MAX_EXPANDED_DIFF_LINES = 400;
 // write's file text, a codemode script expanded with ctrl+o); it can be
 // arbitrarily large.
 const MAX_EXPANDED_CONTENT_LINES = 400;
-// Streaming content preview: line cap while the args stream in (matches pi's
-// native write renderer); the auto-open cap of the running child wins.
+// Streaming content preview: line cap while the args stream in; the
+// auto-open cap of the running child wins.
 const STREAM_PREVIEW_LINES = 10;
 
 // Global style toggle: `customUi: false` in .pi/settings.json (project)
@@ -513,10 +513,9 @@ class PrefixedText implements Component {
 	}
 }
 
-// A blank separator row that still carries the tree prefix. pi-tui's Text
-// renders NOTHING for whitespace-only content, so `new Text(prefix, 0, 0)`
-// silently dropped the separator and left a last child's blank line missing
-// entirely; a bare Spacer would break the rail column of a mid-list child.
+// A blank separator row that still carries the tree prefix: pi-tui's Text
+// renders NOTHING for whitespace-only content, and a bare Spacer breaks the
+// rail column of a mid-list child.
 class TreeBlankLine implements Component {
 	private prefix: string;
 	constructor(prefix: string) {
@@ -703,13 +702,10 @@ function withMore(text: string, cap: number, theme: Theme): string {
 //   auto-opens with the 16-line live cap;
 // - a user collapse of a running batch is STICKY (wins over auto-open until
 //   the user re-opens or a new batch starts);
-// - settled batches default closed, EXCEPT a SOLO batch (exactly one tool
-//   call) of a reading tool (SOLO_EXPANDED_TOOLS: bash/write/read/edit/ls/
-//   find/grep): its header and that call's output stay open (same live cap,
-//   so a long output keeps the partial view it showed while running) while
-//   its thought branches stay collapsed — one call is not worth a collapse.
-//   A solo call of anything else (web search, subagent, codemode, MCP, …)
-//   settles closed like any other batch: one glance row is its whole story;
+// - settled batches default closed, EXCEPT a SOLO batch of a reading tool
+//   (SOLO_EXPANDED_TOOLS): header and output stay open under the live cap,
+//   thought branches stay collapsed. A solo call of anything else settles
+//   closed: one glance row is its whole story.
 // - user-opened children persist.
 //
 // Leading thoughts (§2.3): a contiguous run of pure-thinking messages
@@ -907,13 +903,10 @@ function groupState(): GroupState {
 // a call that passes validation fires both.
 //
 // NESTED calls (a codemode script's `tools.bash`, any `ctx.executeTool`) are
-// never batch members: pi emits tool_execution_start for them too (with
-// `parentToolCallId`, id `<parent>/<n>`) but they never get a transcript row of
-// their own — their parent's result owns them. Tracking them made the parent
-// batch announce "Ran 4 tool calls" for ONE call, pushed the visible row out of
-// the newest-child slot (no auto-open, `├─` instead of `╰─`) and left invisible
-// ids as the batch's last child, so the parent row collapsed to a one-line
-// glance while it was running.
+// never batch members: pi emits tool_execution_start for them (id
+// `<parent>/<n>`) but they never get a transcript row of their own — their
+// parent's result owns them. Tracking them made the parent batch count
+// calls that never appeared.
 export function trackGroupToolCall(toolCallId: string, parentToolCallId?: string, toolName?: string): void {
 	if (parentToolCallId !== undefined) return;
 	const s = groupState();
@@ -1001,12 +994,9 @@ export function clearStreamingCalls(): void {
 	groupState().streamingCalls.clear();
 }
 
-// True when the currently running batch has a member whose args are still
-// streaming. Narration (visible text) must not dissolve such a batch — the
-// streaming row is already a member and would strand hidden under a settled
-// header. Only interleaved-block providers hit this; sequential streams
-// (text fully before toolcall_start) have empty markers here and close
-// normally.
+// True when the running batch has a member whose args are still streaming:
+// narration must not dissolve it, or the streaming row strands hidden under
+// a settled header. Only interleaved-block providers hit this.
 export function batchHasStreamingMembers(): boolean {
 	const s = groupState();
 	if (s.current === undefined) return false;
@@ -1043,11 +1033,8 @@ function batchOpen(batch: TreeBatch): boolean {
 
 // Tools whose solo batch keeps the live defaults once it settles: file
 // content, diffs and command output are what the user came to read, so the
-// header stays open and the call stays expanded under the live cap (a long
-// output therefore keeps the exact partial view it showed while running —
-// and that view also carries the cap note, which is where expanding lives).
-// Every other solo call (web tools, subagent, codemode, MCP, …) is a one-line
-// glance with nothing below it, so its batch settles closed.
+// header and the call stay open under the live cap. Every other solo call is
+// a one-line glance with nothing below it, so its batch settles closed.
 const SOLO_EXPANDED_TOOLS: ReadonlySet<string> = new Set([
 	"bash",
 	"write",
@@ -1058,13 +1045,10 @@ const SOLO_EXPANDED_TOOLS: ReadonlySet<string> = new Set([
 	"grep",
 ]);
 
-// A SOLO batch holds exactly one tool call. Its tree is small enough that
-// collapsing it on settle only hides the one row that matters, so a call of
-// a reading tool (SOLO_EXPANDED_TOOLS) keeps the live defaults: the header
-// stays open and the call's output stays expanded (capped), while its thought
-// branches stay collapsed. Multi-call batches still settle closed, and so does
-// a solo batch whose tool name is unknown (restored rows record theirs in the
-// history scan; rendering never depends on a guess).
+// A SOLO batch holds exactly one tool call: collapsing it on settle would
+// only hide the one row that matters, so a reading tool keeps the live
+// defaults. Multi-call batches, and any batch whose tool name is unknown
+// (restored rows record theirs in the history scan), settle closed.
 function soloBatch(batch: TreeBatch): boolean {
 	if (batch.ids.length !== 1) return false;
 	const name = groupState().toolNames.get(batch.ids[0]);
@@ -1583,14 +1567,10 @@ function shimmerColors(stops: readonly string[]): { grad: Rgb[]; base: Rgb } {
 	return p;
 }
 
-// One shimmer frame over `text`: a brightness pulse travels LEFT TO RIGHT
-// across the label — a raised-cosine bump (periodic in position, so it
-// exits right and re-enters left with no seam) lifts each character from
-// the muted base04 tone toward the full gradient. The gradient hue itself
-// sweeps the whole label and drifts slowly with the frame. Raw truecolor
-// SGR — the colors come from the stylix palette, but per-character coloring
-// is beyond theme.fg. `stops` names the base16 gradient (default: the
-// batch header's base0D→base0E→base0C sweep).
+// One shimmer frame over `text`: a raised-cosine brightness bump travels
+// left to right across the label (periodic in position, so it wraps with no
+// seam), lifting each character from base04 toward the gradient. Raw
+// truecolor SGR — per-character coloring is beyond theme.fg.
 const SHIMMER_SWEEP = 0.1; // bump travel per frame (80ms tick ≈ crosses the label in ~1s)
 const SHIMMER_GAP = 0.75; // darkness between pulses, in label-widths
 const SHIMMER_WIDTH = 0.18; // gaussian band width, in label-widths
@@ -1985,11 +1965,9 @@ const ACTION_HANDLERS_KEY = "__piCustomUiActionHandlers";
 
 export type ActionUrlHandler = (url: string) => boolean;
 
-// Map (not Set) so a handler can replace itself: a /reload re-runs the
-// importing extension's top level, and without an id every reload stacked
-// ANOTHER closure — the stale pre-reload one was consulted first (insertion
-// order), claimed the URL, and flipped state belonging to the dead module
-// instance (the footer's clicks went dead until a full pi restart).
+// Map (not Set) so a handler can replace itself: without an id every /reload
+// stacked another closure, and the stale one was consulted first — the
+// footer's clicks went dead until a full pi restart.
 function actionHandlers(): Map<string | symbol, ActionUrlHandler> {
 	const gt = globalThis as Record<string, unknown>;
 	let handlers = gt[ACTION_HANDLERS_KEY] as Map<string | symbol, ActionUrlHandler> | undefined;
@@ -2481,12 +2459,9 @@ export function toggleTool(toolCallId: string): void {
 }
 
 // Toggle one thought branch's depth-3 reasoning. While the thought is still
-// STREAMING the click toggles its effective expansion — its own streamOpen
-// entry OR the streamExpand follow mode — and arms/disarms the follow mode
-// to match: after an expanding click, every future reasoning block streams
-// in full until the next streaming click disarms it. The clicked row itself
-// persists into the settled row via streamOpen. A missing timing (restored
-// session) counts as settled: the persistent openThoughts toggle applies.
+// STREAMING the click also arms/disarms the streamExpand follow mode: every
+// future reasoning block streams full until the next streaming click. A
+// missing timing (restored session) counts as settled.
 export function toggleThought(timestamp: number): void {
 	const s = groupState();
 	const timing = thoughtTiming(timestamp);
@@ -2542,30 +2517,12 @@ export function walkTree(expand: boolean): void {
 
 // ctrl+o is a GESTURE, not a state: the tree must follow the keypress, and
 // must not move when something else changes pi's tool-output flag (a row
-// click, a new component adopting the current flag mid-stream, a programmatic
-// setter). Two ways to see the gesture, in order of preference:
-//
-//   1. read pi's documented global flag across the keypress (below);
-//   2. observe the per-row `setExpanded` pass that pi's action performs.
-//
-// Path 2 is why this is delicate: pi syncs the flag onto EVERY row with its
-// CURRENT value — including `false` on each new component mid-stream — so a
-// per-row sync must not count as a gesture (walking on those sticky-closed a
-// running batch the moment its second tool's component was created). pi 0.85
-// also calls setExpanded from a MOUSE handler (the per-row result MouseRegion
-// built by createResultRegion), so an unarmed observer turned one click into a
-// whole-tree walk. Path 1 has neither problem: it reads one flag once.
-//
-// Path 1 details: `ctx.ui.getToolsExpanded()` is read on the tick AFTER the
-// keypress (the listener runs before pi's editor action, which flips the flag
-// and walks pi's own rows). It is a declared member of ExtensionUIContext
-// (types.d.ts) since 0.51.2; the typeof check below only keeps the fallback
-// honest if a future pi drops it.
-//
-// The flag and the listener handle live on globalThis: the prototype patch is
-// one-shot per process, so after /reload the INSTALLED closure is the previous
-// module instance's — a module-scoped flag would be written by the new
-// instance and never read by the old one (ctrl+o would silently stop walking).
+// click, a new component adopting the flag mid-stream). Read pi's documented
+// `ctx.ui.getToolsExpanded()` on the tick after the keypress — the listener
+// runs before pi's editor action flips the flag, so only the DIFFERENCE
+// between the two reads is a gesture. The flag and listener live on
+// globalThis: the prototype patch is one-shot per process, so after /reload
+// the installed closure belongs to the previous module instance.
 const EXPAND_GESTURE_KEY = "__piCustomUiExpandGesture";
 const EXPAND_LISTENER_KEY = "__piCustomUiExpandListener";
 let lastExpandedFlag = false;
@@ -2597,10 +2554,7 @@ export function installToolExpandWalk(): void {
 	};
 }
 
-// Arm the walk for the current input tick. Called by the keypress listener
-// below; exposed so tests can drive the gate without pi's keybinding registry
-// (smoke runs outside pi, where `getKeybindings()` knows only pi-tui's own
-// bindings and `app.tools.expand` never matches).
+// Arm the walk for the current input tick.
 export function noteToolExpandGesture(): void {
 	const gt = globalThis as Record<string, unknown>;
 	gt[EXPAND_GESTURE_KEY] = true;
@@ -2615,12 +2569,8 @@ function expandReader(ui: ExtensionContext["ui"]): (() => boolean) | undefined {
 	return typeof ui.getToolsExpanded === "function" ? () => ui.getToolsExpanded() : undefined;
 }
 
-// Follow pi's flag after an `app.tools.expand` keypress. Reads it once at
-// listener time and once on the next tick: the DIFFERENCE is the gesture. A
-// press pi did not act on (consumed elsewhere) leaves the pair equal and the
-// tree alone — the old unchanged-sync guard, without observing any component.
-// Exported so tests can drive the gesture without pi's keybinding registry
-// (smoke runs outside pi, where `app.tools.expand` never matches).
+// Follow pi's flag after an `app.tools.expand` keypress: reads it at
+// listener time and on the next tick — only the DIFFERENCE is a gesture.
 export function observeToolExpand(readExpanded: () => boolean): void {
 	const before = readExpanded();
 	setTimeout(() => {
@@ -2956,20 +2906,15 @@ export const bash: RenderSlots = withToolNotes({
 });
 
 // ---------------------------------------------------------------------------
-// codemode — the script is the call arg; expanded view rebuilds the useful
-// half of pi's native renderer (highlighted script via the package root's
-// highlightCode, nested tool-call status from result.details.calls, output)
-// as tree-railed blocks, so the row joins the batch tree instead of sitting
-// full-width and rail-less between glance rows.
+// codemode — the script is the call arg; the expanded view rebuilds pi's
+// native renderer's useful half (highlighted script, nested tool-call status,
+// output) as tree-railed blocks, so the row joins the batch tree.
 // ---------------------------------------------------------------------------
 
-// codemode results arrive as TWO text blocks: a header block
-// (`Script completed\nWall time …\nOutput:\n`) and the output block. Match the
-// header block itself and drop it WHOLE, like pi's native renderer (which
-// tests `result.content[0]` and renders the rest) — stripping it from the
-// JOINED text both left the joining newline behind and, with the old
-// end-anchored regex tested against the joined string, never matched at all,
-// so every expanded row printed "Script completed / Wall time … / Output:".
+// codemode results arrive as TWO text blocks: a header block (`Script
+// completed\nWall time …\nOutput:\n`) and the output. Match the header block
+// itself and drop it WHOLE, like pi's native renderer — an end-anchored
+// regex tested against the joined text never matches.
 const CODEMODE_OUTPUT_HEADER = /^Script (completed|failed)\nWall time [^\n]*\nOutput:\n*$/;
 
 function codemodeOutput(result: any): string {
@@ -3174,9 +3119,6 @@ export function readLanguage(context: any): string | undefined {
 	return path ? getLanguageFromPath(path) : undefined;
 }
 
-// Highlight (or plainly color) file-content lines. Shared by the tree read row
-// and custom-ui.ts's with-images fallback, which replaces pi's native read
-// renderer and must keep its syntax coloring.
 export function highlightReadLines(lines: readonly string[], lang: string | undefined, theme: Theme): string[] {
 	if (!lang) return lines.map((line) => theme.fg("toolOutput", line));
 	return writeSliceLines([...lines], 0, lines.length, lang, theme);
@@ -3298,13 +3240,11 @@ function writeContentLines(content: string): string[] {
 }
 
 // `count` lines of `lines` starting at `start`, syntax-highlighted with
-// `lang`. The highlighter is fed a short lead-in window above `start` so
-// multi-line constructs (block comments, template literals) opening just above
-// a tail preview keep their state; only the requested range is returned.
-// No language (or an unknown one) falls back to plain toolOutput coloring,
-// like pi's native renderer.
-// Highlighting the whole file is not an option: cli-highlight costs ~40 ms on a
-// 3k-line file and the streaming preview re-renders on every delta.
+// `lang`, fed a short lead-in window above `start` so multi-line constructs
+// opening just above a tail preview keep their state; only the requested
+// range returns. No language falls back to plain toolOutput coloring.
+// Highlighting the whole file costs ~40 ms on a 3k-line file, and the
+// streaming preview re-renders on every delta.
 const WRITE_HIGHLIGHT_LEAD_LINES = 40;
 
 function writeSliceLines(
@@ -3322,14 +3262,11 @@ function writeSliceLines(
 	return shown.map((line, i) => highlighted[start - from + i] ?? line);
 }
 
-// Language for a write row: the path's extension once the args carry it, else
-// the language remembered from an earlier render, else a first-line sniff.
-//
-// Streaming args arrive in MODEL order, and providers really do emit `content`
-// before `path` — for most of a content-first stream there is no path at all
-// (pi's native renderer has the same blind spot). A remembered exact language
-// covers the path-arrives-late case; the sniff keeps script files (shebang)
-// colored from their first streamed line.
+// Language for a write row: the path's extension once the args carry it,
+// else the language remembered from an earlier render, else a first-line
+// sniff — args stream in MODEL order and providers do emit `content` before
+// `path`, so the sniff and the remembered language keep the preview colored
+// until the path arrives.
 const SHEBANG_LANGUAGES: Record<string, string> = {
 	node: "typescript",
 	nodejs: "typescript",
@@ -3663,21 +3600,19 @@ export function webToolSlots(spec: WebToolSpec): RenderSlots {
 }
 
 // ---------------------------------------------------------------------------
-// subagent — pi-subagents ships its own call/result renderers (per-child lane
-// trees, live activity lines, per-run stat chips) that draw full-width and
-// rail-less, so the row never joins the batch tree. This slot rebuilds the
-// useful half in the tree look: a call line naming the agent(s), a glance with
-// status + turn/token stats read from `result.details`, and the child's report
-// as the expanded body.
+// subagent — pi-subagents ships its own renderers that draw full-width and
+// rail-less; this slot rebuilds the useful half in the tree look: a call line
+// naming the agent(s), a glance with status + turn/token stats from
+// `result.details`, and the child's report as the expanded body.
 //
 // details shape (checked against a real session): { mode: "single" |
 // "parallel" | "chain" | "workflow" | "management", runId?, asyncId?, results:
 // [{ agent, task, exitCode, stopReason, detached?, stopped?, interrupted?,
 // usage: { input, output, turns, cost }, ... }], progress?: [{ agent, status,
 // tokens, turns, toolCount, currentTool, currentToolArgs, durationMs }],
-// artifacts?, totalChildUsage? }. Every field is optional here: streaming
-// updates carry only `progress`, management actions return no results, and a
-// detached run settles with `detached` set.
+// artifacts?, totalChildUsage? }. Every field is optional: streaming updates
+// carry only `progress`, management actions return no results, and a detached
+// run settles with `detached` set.
 // ---------------------------------------------------------------------------
 
 // The tool's own params are flattened at execute time, but a scripted caller
@@ -3754,13 +3689,10 @@ function subagentActivity(details: any): string {
 	return "";
 }
 
-// Settled summary: `complete · ⟳ 7 · 67k tokens`. Multi-run calls lead with
-// the count so `2 agents · failed` reads at a glance, and the state label is the
-// one thing the run ids alone cannot tell you. Upstream exit codes carry state,
-// not just success: a foreground detach is `exitCode: -2, detached: true` (a
-// NON-error tool result — the child keeps running), and a stopped run is
-// `exitCode: 1, stopped: true`. Counting those as failures painted a red label
-// next to the row's own green dot, and made the detached/stopped branches dead.
+// Settled summary: `complete · ⟳ 7 · 67k tokens`; multi-run calls lead with
+// the count. Upstream exit codes carry state: a foreground detach is
+// `exitCode: -2, detached: true` (NON-error — the child keeps running) and a
+// stopped run is `stopped: true`; both must not read as failures.
 function subagentFailure(run: any): boolean {
 	if (run.detached === true || run.stopped === true || run.interrupted === true) return false;
 	// Workflow child entries carry `success`/`state`, never an exit code

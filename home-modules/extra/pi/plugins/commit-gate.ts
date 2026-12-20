@@ -1,30 +1,23 @@
 // Blocks plain `git commit` calls until the commit message has been shown to
 // the user and the user has replied.
 //
-// The rule (a refinement of "message must appear in the previous assistant
-// message"):
-//
 //   A commit is allowed when, per commit subject in the command, the
 //   transcript contains
-//     - the subject in a USER message (the user dictated it - that is
-//       approval by definition), or
-//     - the subject in ASSISTANT text (shown to the user) with at least one
-//       user message AFTER that latest mention (the user saw it and spoke).
+//     - the subject in a USER message (the user dictated it — approval by
+//       definition), or
+//     - the subject in ASSISTANT text with at least one user message AFTER
+//       that latest mention (the user saw it and spoke).
 //
 // `--fixup`, `--amend` and `--squash` commits are not gated: they are
-// corrections inside an already-steered flow, not the reflexive
-// "task done, let me commit it" move this gate exists for.
-//
-// Multiple `git commit` invocations in one command are each checked against
-// their own subject. Commit-message-less commits (editor flow) are allowed -
-// they cannot happen through the bash tool anyway.
+// corrections inside an already-steered flow. Multiple `git commit`
+// invocations in one command are each checked against their own subject;
+// commit-message-less commits (editor flow) are allowed — they cannot
+// happen through the bash tool anyway.
 //
 // Subject matching is whitespace-normalized substring matching against
-// assistant TEXT blocks only (thinking and tool results are not user-visible
-// proposals, and a blocked reason echoing the subject must not become its own
-// approval). All session entries are scanned, not just the active branch:
-// approvals survive compaction, at the cost of counting an approval voiced on
-// an abandoned branch.
+// assistant TEXT blocks only: thinking and tool results are not user-visible
+// proposals, and a blocked reason echoing the subject must not become its
+// own approval.
 //
 // Escape hatches:
 //   PI_NO_COMMIT_GATE=1  disables the gate for the process (checked at load,
@@ -94,10 +87,9 @@ function normalize(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }
 
-// Text of a transcript message for approval matching: user string/block
-// content and assistant text blocks. Deliberately excludes thinking blocks
-// and tool results, which are neither proposals shown to the user nor
-// user replies.
+// Text of a transcript message for approval matching: user content and
+// assistant text blocks — thinking and tool results are neither proposals
+// nor replies.
 function messageText(message: unknown): string {
 	if (!message || typeof message !== "object") return "";
 	const m = message as { role?: unknown; content?: unknown };

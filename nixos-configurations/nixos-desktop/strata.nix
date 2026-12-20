@@ -1,28 +1,20 @@
-# Strata on this host: QUASAR-QAT's quantization-aware (QAT) IQ3_XXS of
-# UkisAI's Swift fine-tune of Qwen4-35B-A3B, 512K context, CPU vision, drafted
-# with the in-file MTP layer (blk.40, packed into mtp-rt-blk40). The DFlash2
-# pack the fetch still builds into dflash2/ (RadixArk/Qwen4-35B-A3B-Dflash2)
-# stays on disk, unused. The fetch aligns the seven layers whose gate/up expert
-# types differ (see the manifest) before the split. The model files live under
-# /var/lib/strata (outside the store). `modelFetch` installs a one-shot
-# service that downloads the pinned files (each checked against a sha256) and
-# prepares them there; run it once
-# with `systemctl start strata-model-fetch`, then start the server with
-# `systemctl start strata` (not at boot: the expert cache holds the GPU while it
-# runs). The files of the earlier runs (ISTA's IQ3_XXS, the UkisAI IQ3_S and
-# QUASAR IQ3_S downloads) stay in the same directory under their old names;
-# they are no longer referenced and can be deleted.
+# Strata on this host: QUASAR-QAT's QAT IQ3_XXS of UkisAI's Swift fine-tune
+# of Qwen4-35B-A3B, 512K context, CPU vision, in-file MTP drafting (blk.40);
+# the DFlash2 pack the fetch still builds stays on disk, unused. Model files
+# live under /var/lib/strata (outside the store): run
+# `systemctl start strata-model-fetch` once, then `systemctl start strata`
+# (not at boot: the expert cache holds the GPU while it runs). The earlier
+# runs' files stay under their old names, unreferenced — safe to delete.
 {
   # Model state and logs live under /var/lib/strata, which the service sees
-  # through systemd's own StateDirectory bind mount. The persist mount lives at
+  # through systemd's StateDirectory bind mount. The persist mount lives at
   # /var/lib/private/strata (the DynamicUser layout): a DynamicUser with
   # StateDirectory= migrates any public /var/lib/strata it finds into
   # /var/lib/private, and a bind mount there cannot be renamed — the service
-  # died with status 238/STATE_DIRECTORY (Device or resource busy). Mounting
-  # the persistence at the private path leaves the public path free for
-  # systemd to manage. Note: moving this path again makes
-  # copy-existing-persist-paths prune the old one from the persist subvolume
-  # on the next switch — it snapshots first, but move the data by hand.
+  # died with status 238/STATE_DIRECTORY. Mounting the persistence at the
+  # private path leaves the public path free for systemd to manage. (Moving
+  # this path again prunes the old one from the persist subvolume on the next
+  # switch — move the data by hand.)
   custom.persistence.directories = [ "/var/lib/private/strata" ];
 
   custom.strata = {
@@ -38,13 +30,10 @@
     openFirewall = true;
     modelFetch.enable = true;
     # The engine is NoTensorStrata (fgroo/NoTensorStrata, release-20261219,
-    # engine 0.1.70) — the RDNA2-tuned fork, in place of upstream 0.1.84: the
-    # same pack, args and terminal, measured cold ~1,530 tok/s prefill at 10K
-    # with nvfp4 KV against upstream's ~1,270, with decode unchanged. The
-    # fork's own arch defaults trip the verify warm-up unless STRATA_HC_PERSIST
-    # is left off: its poison probe's blocking D2H memcpy inside the verify
-    # window's graph capture invalidates the capture (fixed by the engine
-    # patch in nixos-modules/custom/strata/engine.nix; see the env block).
+    # engine 0.1.70) — the RDNA2-tuned fork, in place of upstream 0.1.84: same
+    # pack, args and terminal, measured ~1,530 vs ~1,270 tok/s cold prefill.
+    # The fork's arch defaults trip the verify warm-up unless the engine patch
+    # (engine.nix) makes the poison probe capture-aware.
     engineVariant = "NoTensorStrata";
     modelName = "qwen4-35b-a3b-quasar-iq3_xxs";
     arch = "qwen4exp_q4_lite";
@@ -93,12 +82,10 @@
       STRATA_RESIDENT_PIN = "0";
       # The fork's gfx1030 arch defaults, re-enabled by hand because the table
       # itself has to stay off: with STRATA_HC_PERSIST=1 the engine died in the
-      # verify-window warm-up ("verify layer 0: native MMVQ launch: operation
-      # failed due to a previous error during capture") — bisected to that one
-      # default. The engine patch (hc-persist-capture.patch) makes the poison
-      # probe capture-aware, so HC_PERSIST runs now. The last block is the
-      # fork's q40 launcher env (its notstrata wrapper sets it), which the
-      # upstream Terminal we launch with does not export.
+      # verify-window warm-up; the engine patch (hc-persist-capture.patch) makes
+      # the poison probe capture-aware. The last block is the fork's q40
+      # launcher env (its notstrata wrapper sets it), which the upstream
+      # Terminal we launch with does not export.
       STRATA_GFX1030_DEFAULTS = "0";
       STRATA_HC_PERSIST = "1";
       STRATA_GDN_HEAD = "1";

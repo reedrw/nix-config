@@ -1,15 +1,8 @@
 // Shared OpenRouter plumbing for pin-provider.ts and the statusline: pin
 // state, endpoint/policy metadata caches, live routing capture, and the
-// provider-pin dialog. Extend pin-provider.ts by copying it plus this file
-// (and lib/custom-ui.ts, which owns the OSC 8 openUrl patch that makes the
-// dialog's clickable headers work — the /pin-provider command and the
-// request injection work without it).
-//
-// This lib is instantiated once per importing extension entry, so ALL
-// cross-extension state lives on globalThis ("__piOpenrouter*" keys):
-// pins, caches, in-flight loads, captured routing, the dialog's
-// header-click sink, and the last known session UI context. /reload keeps
-// globalThis, so state survives reloads.
+// provider-pin dialog. This lib is instantiated once per importing extension
+// entry, so ALL cross-extension state lives on globalThis ("__piOpenrouter*"
+// keys); /reload keeps globalThis, so state survives reloads.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -26,14 +19,11 @@ const ENDPOINTS_TTL_MS = 5 * 60_000;
 
 // ── OpenRouter routing capture ────────────────────────────────
 //
-// pi-ai's openai-completions parser drops OpenRouter's routing metadata: the
-// `provider` field on every SSE chunk and the actual billed `usage.cost` on
-// the final usage chunk. Patch globalThis.fetch once (globalThis flag —
-// /reload re-imports this module and would otherwise chain a second patch)
-// and tee the SSE of openrouter.ai chat-completions responses to harvest
-// both. The tee'd branch is drained in the background and never disturbs
-// pi's own read of the original body. State lives on globalThis so a
-// reloaded instance reads what the surviving patch captures.
+// pi-ai's openai-completions parser drops OpenRouter's routing metadata (the
+// `provider` field on SSE chunks, the billed `usage.cost` on the final chunk),
+// so patch globalThis.fetch once and tee the SSE of openrouter.ai responses
+// to harvest both. State lives on globalThis: /reload keeps it, so a reloaded
+// instance reads what the surviving patch captures.
 
 interface OrRouting {
 	provider: string | null;
@@ -189,11 +179,10 @@ function endpointFor(modelId: string, provider: string | null): { data: any | nu
 // ── OpenRouter provider pin ──────────────────────────────
 //
 // Routing to a specific upstream is only steerable per request:
-// `"provider": { "order": [slug], "allow_fallbacks": false }` in the
-// chat-completions body. Pins live in a mutable state file keyed by the
-// full OpenRouter model id ("author/slug") and are injected into every
-// matching request via before_provider_request (below). globalThis mirror
-// so a /reload re-reads the file instead of chaining a second patch.
+// `"provider": { "order": [slug], "allow_fallbacks": false }`. Pins live in a
+// state file keyed by the full model id, injected via before_provider_request
+// (below); the globalThis mirror makes /reload re-read the file instead of
+// chaining a second patch.
 
 const PINS_KEY = "__piOpenrouterPins";
 
@@ -227,13 +216,10 @@ function setOrPin(modelId: string, slug: string | null): void {
 
 // Data-handling fields (training, prompt retention) are NOT in the public
 // endpoints API, but the public model page embeds them. Two shapes live in
-// its payload: provider_info.dataPolicy (camelCase, provider-level — matches
-// the standard endpoints the API lists) and per-endpoint data_policy
-// (snake_case, the only shape carrying retentionDays). The page also lists
-// batch-variant endpoints (":batch" suffix) whose retention differs by
-// design — those are skipped so their policy never leaks onto the standard
-// endpoint the picker shows. Anything missing stays null and the dialog
-// simply omits it.
+// its payload: provider_info.dataPolicy (camelCase, provider-level) and
+// per-endpoint data_policy (snake_case, the only shape carrying retentionDays).
+// Batch-variant endpoints (":batch" suffix) are skipped so their policy never
+// leaks onto the standard endpoint the picker shows.
 interface OrPolicy {
 	slug: string | null;
 	training: boolean | null; // provider trains on user data
@@ -613,13 +599,10 @@ export async function openPinDialog(ctxArg?: any, opts?: { onRequestRender?: () 
           return false;
         };
 
-        // One line per provider, aligned like a table across all rows:
-        // name · marks · quantization · in/out $/M · 1d uptime · tok/s ·
-        // retention. Column widths are computed from the data (visibleWidth,
-        // so the emoji in the headers stay aligned); numeric columns
-        // right-align. "—" means OpenRouter doesn't report the value (e.g.
-        // no recent traffic for the tok/s column). The name column is the
-        // flexible one: it shrinks (with …) when the terminal is narrow.
+        // One line per provider, aligned like a table: widths come from the
+        // data (visibleWidth, so header emoji stay aligned), numeric columns
+        // right-align; "—" means OpenRouter doesn't report the value. The
+        // name column flexes (shrinks with …) on narrow terminals.
         const HEADER = ["Provider", "", "🧬 quant", "💵 in $/M", "💸 out $/M", "📶 up 1d", "⚡ tok/s", "🔒 retention"];
         const RIGHT = [false, false, false, true, true, true, true, false];
         const SORT_URL = (i: number) => `pi-action://pin-provider/sort/${i}`;
@@ -775,10 +758,9 @@ export function setSharedUiCtx(ctx: unknown): void {
 
 // ── action URLs owned by this lib ────────────────────────────
 //
-// installPinActions() registers ONE id-keyed handler for PIN_URL (opens the
-// dialog using the shared UI context) and the sort URLs (dispatch to the
-// open dialog's sink). A /reload replaces the registration (same id) instead
-// of stacking a stale closure — see registerActionUrlHandler in custom-ui.ts.
+// installPinActions() registers ONE id-keyed handler for PIN_URL and the sort
+// URLs; a /reload replaces the registration (same id) instead of stacking a
+// stale closure.
 
 export function installPinActions(): void {
 	registerActionUrlHandler(

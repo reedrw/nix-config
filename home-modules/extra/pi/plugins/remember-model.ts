@@ -1,36 +1,22 @@
 // Remember the last model/provider AND thinking level (reasoning effort)
 // used, and restore them at startup and on /new and /clear.
 //
-// pi's own "save as startup default" (Ctrl+S in /model) writes
-// defaultModel/defaultProvider into ~/.pi/agent/settings.json, and the
-// thinking selector's "set as default" writes defaultThinkingLevel there —
-// which is declaratively managed by home-manager, so the saved values reset
-// on every switch. This extension persists the last selections to a mutable
-// state file instead and applies them on the next interactive startup and
-// whenever a fresh session starts:
-//   - model_select (source "set"/"cycle")   -> save {provider, modelId}
-//   - thinking_level_select (user choice)   -> save {thinkingLevel}
-//   - session_start (reason "startup" or "new") -> apply the saved model via
-//     pi.setModel() and the saved level via pi.setThinkingLevel(), falling
-//     back silently to the settings defaults when the state file is missing,
-//     corrupt, or the model no longer exists. "new" covers /new and /clear,
-//     which also start a fresh session.
-// Session switch flows are untouched: /resume, /fork and friends restore the
-// session's own model and level (never saved here) — they then simply become
-// the remembered ones the next time they're set or cycled.
+// pi's own "save as startup default" writes settings.json, which home-manager
+// manages declaratively and resets on every switch; this persists the last
+// selections to a mutable state file instead, applying them on the next
+// interactive startup and on every fresh session (/new, /clear), falling back
+// silently to the settings defaults when the state file is missing, corrupt,
+// or the model no longer exists. Session switch flows (/resume, /fork) are
+// untouched: they restore the session's own model and level.
 //
 // Two pi behaviors need care around thinking_level_select:
-//   - A model switch (setModel/cycleModel) applies the per-model or global
-//     default thinking level and emits thinking_level_select immediately
-//     BEFORE model_select. That change is not the user's effort choice, so it
-//     must not overwrite the remembered level: the handler defers the write
-//     by one microtask and bails when a model_select arrives in between (both
-//     handler bodies run in the same synchronous block, so the count check is
-//     reliable).
+//   - A model switch applies the per-model or global default thinking level
+//     and emits thinking_level_select immediately BEFORE model_select; that
+//     is not the user's effort choice, so the handler defers the write by one
+//     microtask and bails when a model_select arrives in between.
 //   - setThinkingLevel clamps to the model's capabilities, so re-applying the
 //     saved level at session_start is flagged to skip the save — otherwise a
-//     clamp (model no longer supports the level) would overwrite the remembered
-//     preference with the clamped one.
+//     clamp would overwrite the remembered preference.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

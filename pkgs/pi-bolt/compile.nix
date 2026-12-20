@@ -2,29 +2,22 @@
 #
 # Pi loads extensions from ~/.pi/agent by transpiling them with jiti at every
 # start; with this repo's plugin set that is ~180ms of a ~330ms cold start.
-# `pi-bolt compile` builds the same release with those extensions already
-# bundled and AOT-compiled to machine code, so starting one costs a fingerprint
-# check instead of a transpile. That has to happen at build time: compile
-# rewrites its own installation, which is read-only once in the store.
+# `pi-bolt compile` AOT-compiles them into machine code, so starting one costs
+# a fingerprint check instead of a transpile. That has to happen at build time:
+# compile rewrites its own installation, which is read-only once in the store.
 #
-# The resulting binary still discovers extensions normally and falls back to
-# transpiling any whose fingerprint does not match what was baked in (a
-# hand-edited ~/.pi/agent file, say), so a mismatch costs startup time, never
-# correctness. `compile` keys each extension by the realpath of its entry file,
-# which is why the agent dir below is assembled from symlinks to the same store
-# paths home-manager deploys rather than from copies.
+# The resulting binary still falls back to transpiling any extension whose
+# fingerprint does not match (a hand-edited file), so a mismatch costs startup
+# time, never correctness. `compile` keys each extension by the realpath of its
+# entry file, so the agent dir below is assembled from symlinks to the store
+# paths home-manager deploys, not copies.
 #
-# Two sandbox quirks shape this file:
-#
-#   * `compile` reports "the build stopped" when its stdout is not a terminal,
-#     so it runs under `script`.
-#   * even under a pty it exits 1 in a Nix build: its last step re-runs the
-#     executable it just built to check it, gets no output ("the new executable
-#     does not run as it should: undefinedundefined") and deletes it. The build
-#     it rejected is fine, so when that happens we run its bundler ourselves
-#     from the staging it leaves behind (the AOT command and its environment are
-#     the ones the release's own compiler uses; `compile` prints them in its
-#     help).
+# Two sandbox quirks shape this file: `compile` reports "the build stopped"
+# when its stdout is not a terminal, so it runs under `script`; and even under
+# a pty it exits 1 in a Nix build — its last step re-runs the executable it
+# just built, gets no output and deletes it. The build it rejected is fine, so
+# when that happens we run its bundler ourselves from the staging it leaves
+# behind.
 {
   lib,
   stdenvNoCC,

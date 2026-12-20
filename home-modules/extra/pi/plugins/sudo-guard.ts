@@ -1,19 +1,13 @@
 // sudo-guard: a polkit-prompt fence for the bash tool.
 //
-// A single approved polkit prompt gets read by the agent as "sudo works
-// here", and it keeps running elevated commands until the operator types
-// their password over and over. This fence blocks the FIRST sudo/run0 call
-// of the session before it spawns — so no prompt reaches the operator for
-// it — with a reason that discourages elevation and asks for a justification
-// and batching. The retry is allowed through: a command that genuinely needs
-// root should run; the point is to make the agent earn each prompt, not to
-// ban root outright.
+// This fence blocks the FIRST sudo/run0 call of the session before it
+// spawns — so no prompt reaches the operator for it — and the retry is
+// allowed through: the point is making the agent earn each prompt, not
+// banning root outright.
 //
 // Detection mirrors nix-comma's /nix/store fence: heredoc bodies and quoted
-// strings are stripped first, so a command that merely MENTIONS sudo (in a
-// script it writes, a quoted pattern) isn't mistaken for an elevation.
-// Over-blocking is deliberate and cheap: the warn-once state means the only
-// cost of a false positive is one blocked attempt the agent retries.
+// strings are stripped first, so a command that merely MENTIONS sudo isn't
+// mistaken for an elevation. Over-blocking is deliberate and cheap.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 

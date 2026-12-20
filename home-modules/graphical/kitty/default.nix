@@ -2,16 +2,8 @@
 let
   inherit (osConfig.custom.display) dp;
 
-  # ExecStartPre guard: refuses to start (exit 1) while a live kitty
-  # single-instance primary exists, because `kitty --single-instance` would
-  # then JOIN it — opening a stray visible window running the server's sleep
-  # child — and the client would exit 0, leaving the service dead.
-  #
-  # Single-instance sockets live at /tmp/kitty-<pid>; the pid in the name is
-  # the primary's pid, so liveness is checked via /proc/<pid>/comm. A crashed
-  # kitty leaves a stale socket whose pid is gone (or reused by a non-kitty
-  # process), which the comm check ignores — the service then legitimately
-  # takes over as primary.
+  # ExecStartPre guard: see kitty-server-precheck.sh — refuses to start while
+  # a live single-instance primary exists.
   precheck = pkgs.writeShellScript "kitty-server-precheck"
     (builtins.readFile ./kitty-server-precheck.sh);
 in
@@ -24,11 +16,8 @@ in
   home.sessionVariables.TERMINAL = "kitty";
 
   # Hidden kitty single-instance server: alt+enter windows join it (~3ms
-  # instead of an ~85ms cold start) and the server survives closing the last
-  # visible window because its hidden sleep child never exits. Runs as a
-  # systemd user service (not compositor autostart) for crash recovery: when
-  # it dies, on-failure retries take over again. It must never be *restarted*
-  # while kitty windows are open — restarting kills every one of them.
+  # instead of an ~85ms cold start). Runs as a systemd user service for crash
+  # recovery. Never restart it while kitty windows are open — it kills every one.
   systemd.user.services."kitty-server" = {
     Unit = {
       Description = "kitty single-instance server (fast window opens)";
@@ -50,13 +39,9 @@ in
 
   programs.kitty = {
     enable = true;
-    # --single-instance joins the hidden server instance started by the
-    # kitty-server user service, making window opens ~3ms instead of an
-    # ~85ms cold start. The server survives closing the last visible window
-    # because its hidden window never closes. Trade-off: all kitty windows
-    # share one process, so a kitty crash takes them all down.
-    # -e is kept for xterm/i3-sensible-terminal compatibility; kitty treats
-    # remaining positional args as the command to run either way.
+    # --single-instance joins the hidden server (window opens ~3ms vs ~85ms
+    # cold). Trade-off: all windows share one process — a kitty crash takes
+    # them all down. -e is kept for xterm/i3-sensible-terminal compatibility.
     package = pkgs.wrapPackage pkgs.kitty (kitty: ''
       #!${pkgs.stdenv.shell}
       if [[ "$1" == "-e" ]]; then

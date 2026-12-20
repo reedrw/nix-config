@@ -6,11 +6,9 @@
 // and are replaced by the spend indicator.)
 //
 // Clicking the model chip (or the routing info line) expands an OpenRouter
-// routing line: the upstream provider actually serving requests this
-// session, with its quantization/uptime/throughput/billed cost. That line
-// also carries a "(change provider)" click target into the provider-pin
-// dialog, which lives in pin-provider.ts + lib/openrouter.ts — including
-// the pin state and the request injection that enforces it.
+// routing line: the upstream provider actually serving requests this session,
+// with its quantization/uptime/throughput/billed cost, plus a "(change
+// provider)" click target into the pin dialog.
 //
 // While the agent is working (between agent_start and agent_settled) the
 // effort label animates: the level's color pulses through grey text, and
@@ -112,7 +110,6 @@ function fitChips(chips: Chip[], width: number, order: string[] = DEGRADE_ORDER)
     return out;
   };
   const widthOf = (list: Chip[], sep: string) => visibleWidth(joinChips(list, sep));
-  // one chip-step per width check, highest priority first
   let changed = true;
   while (changed && widthOf(chips, SEP_COMPACT) > width) {
     changed = false;
@@ -130,7 +127,6 @@ function fitChips(chips: Chip[], width: number, order: string[] = DEGRADE_ORDER)
   // (repo first) — a whole abbreviated chip beats a half-ellipsized one
   let list = chips;
   while (list.length > 1 && widthOf(list, "") > width) list = list.slice(0, -1);
-  // separators give way next: compact first, then a half-space
   const degraded = list.some((c) => lv.get(c.tag)! > 0);
   const candidates = degraded ? [SEP_COMPACT, " "] : [SEP_FULL, SEP_COMPACT, " "];
   const sep = candidates.find((s) => widthOf(list, s) <= width) ?? candidates[candidates.length - 1];
@@ -333,10 +329,9 @@ export default function statuslineExtension(pi: ExtensionAPI) {
 
   // tok/s + turn timer state. rate is a rolling rate over the last
   // RATE_WINDOW_MS of output tokens; turnTokens is a cumulative counter —
-  // monotonic WITHIN a message (samples are only ever pushed upwards, so the
-  // rate can never go negative) but settled against the message's final
-  // usage.output at message_end, which may step it DOWN when the char
-  // estimate overshot; frozen holds the settled turn's summary.
+  // monotonic within a message, settled against the message's final
+  // usage.output at message_end (which may step it down when the char
+  // estimate overshot); frozen holds the settled turn's summary.
   const RATE_WINDOW_MS = 3000;
   let turnStart: number | null = null;
   let elapsedMs = 0;
@@ -526,9 +521,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
                   const model = ctx.model as { provider?: string; id?: string; baseUrl?: string } | undefined;
                   if (isStrataModel(model)) {
                     // Local Strata server telemetry — same click-toggle slot
-                    // the routing line occupies for other providers. The line
-                    // is chips like the main one, so it abbreviates instead
-                    // of truncating on narrow widths.
+                    // as the routing line; chips abbreviate on narrow widths.
                     const root = strataRoot(model);
                     if (root) ensureStrataTelemetry(root, () => tui.requestRender());
                     lines.push(
@@ -796,8 +789,7 @@ const strataChips = (): Chip[] => {
   pi.on("message_update", async (event) => {
     if (!waiting || turnStart == null) return;
     // Tokens are streaming: the strata chip flips to GENERATING on this very
-    // render instead of waiting for the next telemetry poll (which lags the
-    // engine by up to its TTL — the read→generate gap on the status line).
+    // render instead of waiting for the next poll (which lags by up to its TTL).
     strataGeneratingSet(true);
     const now = Date.now();
     elapsedMs = now - turnStart;
@@ -827,10 +819,9 @@ const strataChips = (): Chip[] => {
     if (raw > msgCounted) msgCounted = raw;
     if (ev?.type === "text_delta" || ev?.type === "thinking_delta") {
       // ~4 chars/token estimate for providers that don't stream usage.
-      // Carry the remainder instead of rounding up per delta: token-by-token
-      // streamers (strata sends one token per chunk) emit deltas of 1-8
-      // chars, and ceil(len/4) counted every 5+ char delta as 2 tokens — a
-      // systematic overestimate (~27% on reasoning streams).
+      // Carry the remainder instead of rounding up per delta: per-chunk
+      // ceil(len/4) systematically over-counted 1-8 char deltas (~27% on
+      // reasoning streams).
       msgChars += ev.delta.length;
       msgEst += Math.floor(msgChars / 4);
       msgChars %= 4;
@@ -877,14 +868,11 @@ const strataChips = (): Chip[] => {
   // Redraw when the context window or spend changes after each response.
   // Zero the live cache-usage tracker: the completed message is about to be
   // persisted into the branch, so counting both would double it. Also settle
-  // the turn's token count against the message's final usage.output: providers
-  // that report usage only on the stream's last chunk (strata — pi requests
-  // include_usage and the server sends it in a `choices: []` tail chunk that
-  // pi-ai consumes without emitting an event) never surface it through
-  // message_update, so this is the first moment the authoritative count
-  // exists. It settles DOWN as well as up: the char estimate can overshoot on
-  // dense text, and the monotonic within-message counter would keep the
-  // inflated value for the rest of the turn.
+  // the turn's token count against the message's final usage.output:
+  // providers that report usage only on the stream's last chunk (strata —
+  // pi-ai consumes the `choices: []` tail chunk without emitting an event)
+  // never surface it through message_update. It settles DOWN as well as up:
+  // the char estimate can overshoot on dense text.
   pi.on("message_end", async (event) => {
     const m = (event as any)?.message;
     if (m?.role === "assistant" && curMsgKey != null) {

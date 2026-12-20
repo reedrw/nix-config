@@ -5,11 +5,8 @@
 # window running the server's sleep child — and the client would exit 0,
 # leaving the service dead.
 #
-# Single-instance sockets live at /tmp/kitty-<pid>; the pid in the name is
-# the primary's pid, so liveness is checked via /proc/<pid>/comm. A crashed
-# kitty leaves a stale socket whose pid is gone (or reused by a non-kitty
-# process), which the comm check ignores — the service then legitimately
-# takes over as primary.
+# Sockets live at /tmp/kitty-<pid>; liveness is checked via /proc/<pid>/comm,
+# so a crashed kitty's stale socket is ignored and the service takes over.
 shopt -s nullglob
 for sock in /tmp/kitty-*; do
 	[[ -S $sock ]] || continue

@@ -31,17 +31,11 @@ in
 
   systemd.services = {
     mullvad-daemon = {
-      # NOTE: do NOT add tailscaled.service to this list. The mullvad-vpn module
-      # sets Before=network-online.target on mullvad-daemon, and the tailscale
-      # module sets After=network-online.target on tailscaled — adding tailscaled
-      # here creates the ordering cycle mullvad → tailscaled → network-online →
-      # mullvad, so systemd deletes the tailscaled start job (tailscaled never
-      # starts) and the postStart split-tunnel call fails, restart-looping the
-      # daemon. Split-tunnel registration lives in mullvad-split-tunnel.service
-      # below instead — it can't live here either, because ExecStartPost blocks
-      # mullvad-daemon's activation, which blocks network-online.target, which
-      # tailscaled waits on: a postStart wait-for-tailscaled would deadlock
-      # (bounded only by its timeout) and never see the pid.
+      # NOTE: do NOT add tailscaled.service here: mullvad-daemon's
+      # Before=network-online.target and tailscaled's After= it would form
+      # the ordering cycle mullvad → tailscaled → network-online → mullvad,
+      # and systemd deletes the tailscaled start job. Split-tunnel
+      # registration lives in mullvad-split-tunnel.service below instead.
       after = [
         "nix-daemon.service"
       ];
@@ -103,9 +97,7 @@ in
       '';
     };
 
-    # This is how I access mullvad in Firefox, allowing me to use the
-    # foxyproxy extension to switch between mullvad and my normal
-    # connection and set per-domain exclusion rules.
+    # Per-domain mullvad/clearnet switching via foxyproxy.
     autossh-mullvad-exclude-proxy = {
       after = [
         "sshd.service"

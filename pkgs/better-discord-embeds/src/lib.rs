@@ -5,28 +5,25 @@
 //! beside Sunbird's own `libphoenix.so`). Phoenix re-executes its own
 //! executable with `--webview-cef-host` to run embeds in CEF; that child
 //! inherits `LD_PRELOAD`, so this constructor runs there too. In every other
-//! process it returns at once and the library just sits there.
+//! process it returns at once.
 //!
-//! In the CEF host it interposes `dlopen`/`dlsym` — exported here, with the
-//! real ones resolved through `dlvsym(RTLD_NEXT, ..)` — so when the host
-//! resolves `cef_browser_host_create_browser{,_sync}` it gets a trampoline.
-//! The trampoline wraps the client's life-span handler and, once a browser
-//! exists, injects `embed.js` through CEF's DevTools surface:
+//! In the CEF host it interposes `dlopen`/`dlsym` (resolved through
+//! `dlvsym(RTLD_NEXT, ..)`): when the host resolves
+//! `cef_browser_host_create_browser{,_sync}` it gets a trampoline that wraps
+//! the client's life-span handler and, once a browser exists, injects
+//! `embed.js` through CEF's DevTools surface —
 //! `Page.addScriptToEvaluateOnNewDocument` for the browser's own page, plus
-//! `Target.setAutoAttach` so the youtube iframe — a DevTools target of its
-//! own — gets the script before its document commits.
+//! `Target.setAutoAttach` so the youtube iframe gets the script before its
+//! document commits.
 //!
-//! Struct layouts are CEF 156's, the ones PhoeCord's `cef_scripts.rs` is
-//! validated against (live on Linux Stable 2.0.101652), with `size` guards so
-//! a mismatched CEF refuses to hook instead of corrupting memory. The hook
-//! code is a port of theirs; the interposition replaces their inline
-//! `HookSet`, which needs a hooking engine this library deliberately avoids.
+//! Struct layouts are CEF 156's, validated against PhoeCord's `cef_scripts.rs`,
+//! with `size` guards so a mismatched CEF refuses to hook instead of corrupting
+//! memory.
 //!
-//! Settings: `$XDG_CONFIG_HOME/better-discord-embeds.json` (default
-//! `~/.config/…`), `{"blockAds": bool, "fixBlockedEmbeds": bool}`, both
-//! default true. Read once at start; a change needs a Discord restart.
-//! `BETTER_DISCORD_EMBEDS=0` keeps the library out entirely. Log:
-//! `$XDG_STATE_HOME/better-discord-embeds.log` (default `~/.local/state/…`).
+//! Settings: `$XDG_CONFIG_HOME/better-discord-embeds.json`, `{"blockAds": bool,
+//! "fixBlockedEmbeds": bool}`, both default true; read once at start, a change
+//! needs a Discord restart. `BETTER_DISCORD_EMBEDS=0` keeps the library out
+//! entirely. Log: `$XDG_STATE_HOME/better-discord-embeds.log`.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fs::{self, OpenOptions};

@@ -14,24 +14,20 @@
 #
 # A model is tens of GB of GGUF and pack files the user downloads; putting them
 # in the store means re-downloading them per switch. They live under
-# {option}`stateDir` (the service's StateDirectory, /var/lib/strata) as plain
-# files, world-readable; `args`, `tokenizer`, `vision.mmproj` and
-# `vision.model` point at them. On a host that wipes its root, that directory
-# does not survive a reboot — put the files on storage that does, or add the
-# path to the persistence config.
+# {option}`stateDir` (/var/lib/strata) as plain world-readable files; on a host
+# that wipes its root, put them on storage that does, or add the path to the
+# persistence config.
 #
 # ## Why DynamicUser
 #
 # The server and the engine need nothing but the GPU device nodes and the state
 # directory; they run as a dynamic user with the `render` and `video` groups,
-# under the usual sandbox. The model files must be readable by everyone (or at
-# least by that user): keep them outside home directories.
+# under the usual sandbox. Keep the model files outside home directories.
 #
 # ## Why the config is generated
 #
-# `strata serve --profile` takes the run config `strata launch` writes. The
-# module generates the same shape from the options — engine exe, tokenizer,
-# model id, backend, drafting and the vision section — so the service keeps
+# `strata serve --profile` takes the run config `strata launch` writes; the
+# module generates the same shape from the options, so the service keeps
 # working across Strata updates, when the store paths inside a hand-written
 # config would not.
 {

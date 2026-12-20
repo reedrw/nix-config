@@ -82,11 +82,11 @@ interface AssistantMessageInternals {
   thinkingVisibilityOverrides?: Map<number, boolean>;
 }
 
-// Structure of the render-time content rebuild (buildContent) that the pi
-// bundled in Pi-Bolt 1.2.1 introduced — it reports version 1.5.2, but npm's
-// published 1.5.2 dist predates the compaction machinery, so the published
-// .d.ts does not declare it. Structural on purpose: the hook is
-// feature-detected, and the patch must still load on a pi without it.
+// Structure of the render-time content rebuild (buildContent) that Pi-Bolt's
+// bundled pi introduced; npm's published dist predates the compaction
+// machinery, so the published .d.ts does not declare it. Structural on
+// purpose: the hook is feature-detected, and the patch must still load on a
+// pi without it.
 interface AssistantMessageRenderInternals {
   buildContent?: (this: AssistantMessageComponent, message: AssistantMessage) => void;
   // compactedCopy returns the fresh row that REPLACES this one in the
@@ -535,19 +535,10 @@ function collectThinkingRuns(message: AssistantMessage): NativeThinkingRun[] {
 }
 
 // Marker-bearing display clones → the session message they were derived from.
-// Compaction-era pi renders/reuses settled rows from component.lastMessage,
-// which is a clone by then, so this recovers the real message and no normal
-// path can paint a raw ⟪thinking-fold:<ts>:<run>⟫ marker.
-//
-// TWO channels are needed, because pi's compaction copies (compactedCopy →
-// freshCopy → copyOf) rebuild a message with `{ ...value }` — a shallow spread
-// of any plain object. The copy carries the SAME text but a DIFFERENT identity,
-// so an identity-keyed WeakMap misses it and the row adopts the marker as
-// source data (correct "Thought for Xs" label over a marker body).
-// The symbol stamp rides along with that spread (own enumerable symbol keys are
-// copied, unlike non-enumerables) and is invisible to JSON/Object.keys, so it
-// cannot leak into a session file or a rendered line. Symbol.for keeps every
-// module instance of the lib agreeing on the key.
+// Compaction copies rebuild a message with a shallow spread — same text, new
+// identity — so an identity-keyed WeakMap misses them; the source therefore
+// rides on an own enumerable Symbol.for key (spreads copy it, JSON cannot
+// see it).
 const MARKER_SOURCE = Symbol.for("@99percentpeople/pi-thinking-fold/source");
 const MARKED_SOURCES = new WeakMap<AssistantMessage, AssistantMessage>();
 
@@ -630,15 +621,10 @@ function cloneNativeMarkdown(component: Component, text: string): Markdown | und
   );
 }
 
-// Pi 0.85 wraps each thinking section in a MouseRegion (per-block
-// click-to-toggle in fullscreen; 0.84.x renders the Markdown bare). The fold
-// owns the section's interaction (OSC 8 pi-action links win over MouseRegion
-// on release — tui-alt-screen activates pressedUrl before dispatching the
-// click), and tightenThinkingSpacing matches on RenderedThinkingSection, so
-// the wrapper must be peeled off rather than left around our replacement.
-// `child` is TS-private on MouseRegion (a plain runtime field) — a structural
-// view is the only way to read it; intersecting with MouseRegion collapses
-// the type to never (same trap as the Loader patch).
+// Pi 0.85 wraps each thinking section in a MouseRegion; the fold owns the
+// section's interaction, so the wrapper must be peeled off. `child` is
+// TS-private — read it through a structural view (intersecting the type
+// collapses it to never).
 function unwrapThinkingSection(component: Component): Component {
   if (!(component instanceof MouseRegion)) return component;
   const view = component as unknown as { child?: Component };
@@ -910,12 +896,10 @@ function rebuild(
         ? "full"
         : resolveThinkingDisplayBehavior(message, record.options, true);
     }
-    // 0.85 only: drop pi's per-run visibility overrides before re-rendering
-    // the marked copy. A surviving override makes pi emit its hidden `Text`
-    // instead of the marker-bearing Markdown, so the marked run would never
-    // be found and the fold would fall back to full native rendering. Only
-    // this path clears them — the native (ctrl+t expanded) path keeps pi's
-    // own click-to-hide behavior.
+    // Drop pi's per-run visibility overrides before rendering the marked copy
+    // (only on this path — the native ctrl+t path keeps pi's click-to-hide):
+    // a surviving override makes pi emit hidden Text instead of the
+    // marker-bearing Markdown, defeating detection.
     internals.thinkingVisibilityOverrides?.clear();
     const marked = createMarkedThinkingMessage(message, behavior);
     if (!marked) {
@@ -1038,14 +1022,10 @@ function rebuild(
   }
 }
 
-// pi's compaction REPLACES a settled row with the object handed back by
-// compactedCopy(), while the tree's invalidator for that timestamp still
-// points at the detached original (registerThoughtRow keeps ONE callback per
-// timestamp, set by the row's last rebuild). A tree toggle — batch header
-// click, thought click, ctrl+o — then repaints a component nobody renders, so
-// the row keeps its cached lines: expanding shows the branch label but no
-// reasoning until an unrelated full repaint happens to thaw the copy. Hand the
-// invalidation to the row that is actually displayed.
+// pi's compaction REPLACES a settled row with compactedCopy(); the tree's
+// invalidator for that timestamp still points at the detached original, so
+// toggles would repaint a component nobody renders. Hand the invalidation to
+// the row that is actually displayed.
 function adoptCompactedRow(
   record: PatchRecord,
   original: AssistantMessageComponent,
@@ -1166,13 +1146,9 @@ function createPatchRecord(options: Partial<ThinkingFoldOptions>): PatchRecord {
     const state = record.states.get(this) ?? {};
 
     // Container.invalidate() passes Pi's last display-only marker clone back
-    // through updateContent(). Never mistake that clone for session source
-    // data: resolve it to the message it was derived from. This is not just
-    // the CURRENT row's clone — pi's compaction copies (compactedCopy →
-    // freshCopy) inherit the original's lastMessage (a marked clone) while
-    // carrying NO fold state, so the old `message !== state.renderedMessage`
-    // guard adopted the clone as fullMessage and the next rebuild folded the
-    // fold into itself: correct label, marker as the body.
+    // through updateContent() — resolve it to the message it was derived from.
+    // Compaction copies inherit a marked lastMessage while carrying NO fold
+    // state, so the clone must never become fullMessage.
     if (message !== state.renderedMessage) {
       state.fullMessage = sourceOf(message);
     }
@@ -1181,14 +1157,9 @@ function createPatchRecord(options: Partial<ThinkingFoldOptions>): PatchRecord {
     rebuild(this, state, record);
   };
 
-  // Compaction-era pi renders the settled transcript by COMPACTING rows: compact()
-  // throws away a row's children and keeps the rendered lines, and the next
-  // interaction (click — the whole tree is click-to-toggle — a resize, or a
-  // width change) thaws it with `buildContent(this.lastMessage)` straight from
-  // renderShared/renderLive. That bypasses updateContent entirely, and
-  // this.lastMessage is the fold's marker-bearing display clone, so the thaw
-  // rebuilt the raw ⟪thinking-fold:<ts>:<run>⟫ marker as the thought body.
-  // Route those rebuilds through the same mark-and-replace path.
+  // Compaction thaws settled rows with `buildContent(this.lastMessage)` —
+  // the fold's marker clone — bypassing updateContent. Route those rebuilds
+  // through the same mark-and-replace path.
   const renderInternals = prototype as unknown as AssistantMessageRenderInternals;
   const originalBuildContent = renderInternals.buildContent;
   if (typeof originalBuildContent === "function") {

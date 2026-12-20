@@ -3,25 +3,13 @@
 // Strata serves local models behind an OpenAI-compatible API, but its server
 // only runs on demand (the engine holds the GPU's expert cache while it
 // does). When a prompt is typed against a strata model and the server is
-// down, this extension offers to start it: `sudo systemctl start strata`
-// (the sudo shim raises the polkit prompt the operator approves), then the
-// startup journal streams into a widget above the editor until the server
-// answers /health — model loading takes minutes — and the original prompt is
-// delivered afterwards via pi.sendUserMessage().
+// down, this offers to start it (the polkit-raising shim, then the startup
+// journal streamed into a widget until /health answers), then delivers the
+// original prompt via pi.sendUserMessage(). The offer only appears where
+// strata.service exists; elsewhere the prompt passes through untouched.
 //
-// The offer only appears when the machine pi runs on actually has the
-// strata.service unit; elsewhere the prompt passes through untouched. The
-// statusline's strata telemetry line lives in statusline.ts + lib/strata.ts.
-//
-// /unload and /load drive the same lazy-load machinery by hand: the server's
-// POST /unload frees the GPU between requests, POST /load starts the engine
-// now — and resets the idle-unload baseline, so the model still unloads on
-// the server's own idle timer (idle_unload_s) once requests stop.
-//
-// An active pi also holds its model resident: a keep-awake beacon posts
-// /load on an interval while the strata model is current (a loaded model
-// just re-stamps the idle baseline), so the timer only bites once pi is
-// closed. /unload disarms the beacon, /load re-arms it.
+// /unload and /load drive the same lazy-load machinery by hand; a
+// keep-awake beacon re-stamps the server's idle baseline while pi is open.
 
 import { spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -197,13 +185,10 @@ function truncate(line: string): string {
 
 // ── manual load / unload ─────────────────────────────────────
 //
-// The server's lazy-load machinery has two control endpoints: POST /unload
-// stops the engine between requests ("busy" → 409 while a request runs or
-// queues), POST /load starts it now — and because load() stamps
-// last_request_at, the server's own idle-unload timer restarts from that
-// moment, so a manually loaded model still unloads after idle_unload_s of
-// inactivity, exactly as a request-loaded one does. Both guard against form
-// posts from other sites: application/json content type, no body of note.
+// POST /unload stops the engine between requests ("busy" → 409 while a
+// request runs or queues); POST /load starts it now and stamps
+// last_request_at, so the server's idle-unload timer restarts from that
+// moment. Both guard against form posts: application/json, no body of note.
 
 async function postControl(root: string, path: string): Promise<Response> {
 	return fetch(`${root}${path}`, {
@@ -215,15 +200,10 @@ async function postControl(root: string, path: string): Promise<Response> {
 
 // ── keep-awake beacon ───────────────────────────────────────
 //
-// An active pi session keeps its model loaded: while the strata model is
-// current and the beacon is armed (the default; /unload disarms, /load
-// re-arms), a fresh engine reading followed by POST /load re-stamps the
-// server's idle baseline — load() on a loaded model stamps last_request_at
-// and returns without the fifo, so the touch is free and the server's idle
-// timer never fires while pi is open. An UNLOADED model is left alone: the
-// lazy load stays lazy until a request (or /load) warms it — pi being open
-// must not fill the GPU on its own. When every pi closes, the touches stop
-// and the model unloads on the server's idle timer as configured.
+// While the strata model is current and the beacon is armed, POST /load
+// re-stamps the server's idle baseline (free on a loaded model), so the idle
+// timer never fires while pi is open. An UNLOADED model is left alone — pi
+// being open must not fill the GPU on its own.
 
 const KEEPALIVE_MS = 60_000;
 const KEEP_AWAKE_WINDOW = 2 * KEEPALIVE_MS; // a snapshot older than two intervals cannot be trusted
@@ -297,12 +277,9 @@ function hasUI(ctx: any): boolean {
 
 // ── lazy-load journal watch ─────────────────────────────────
 //
-// With lazyLoad + idle-unload the server runs while the model does not: a
-// prompt flips the engine into STARTING (a minute or two of load), then the
-// model is resident again. When the statusline's state reads STARTING, this
-// watcher streams the unit journal into a widget above the editor — the same
-// view the manual start flow uses — and retires it once the load settles.
-// -n 0 again: only lines from THIS load onward, never a previous attempt's.
+// While the statusline's state reads STARTING (a minute or two of load),
+// this streams the unit journal into a widget above the editor and retires
+// it once the load settles. `-n 0`: only lines from THIS load onward.
 
 const LOAD_CHECK_MS = 3_000;
 const LOAD_WIDGET = "strata-load";

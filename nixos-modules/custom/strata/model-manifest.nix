@@ -2,65 +2,41 @@
 # fetch+prepare script ({option}`custom.strata.modelFetch.package`) assembles
 # under the state directory. Every download is pinned to an immutable revision
 # and a sha256, and the derived files are produced from these inputs by Strata's
-# own preparation tools (and, for the gate/up alignment below, llama-quantize),
-# so the whole model reproduces byte for byte.
+# own preparation tools (and llama-quantize for the gate/up alignment), so the
+# whole model reproduces byte for byte.
 #
 # Provenance:
-#   - the trunk GGUF is QUASAR-QAT's quantization-aware (QAT) IQ3_XXS of ukisai's
-#     Swift fine-tune of Qwen4-35B-A3B — the reasoning-efficiency fine-tune that
-#     cuts thinking tokens — at the 3-bit size class (15.52 GB shard 1, the
-#     16 GB GPU tier of the repo's README; GPQA-Diamond 80.3% = 100.6% of BF16,
-#     KLD -8.9% / -12.6% / -16.8% against UkisAI's GSQ-RCO IQ3_XXS on the three
-#     protocols). Same 911-tensor layout as the GSQ-RCO builds (40 trunk blocks
-#     + the in-file blk.40 MTP block, same tensor names); revision 175f3e4f is
-#     the repo's current HEAD, the pins are the HF tree API's.
-#   - gate/up alignment — QUASAR's QAT allocation is per tensor and sets a few
-#     layers' ffn_gate_exps.weight to a different type than ffn_up_exps.weight
-#     (7 of 40 layers: gate IQ2_S with up IQ3_XXS on blk.2/8/9/26, gate IQ3_XXS
-#     with up Q3_K on blk.17/21, gate IQ3_XXS with up IQ3_S on blk.39). Strata's
-#     expert-index pack and the engine's native expert format carry ONE type for
-#     the gate+up pair, so iq_pack refuses such a layer ("gate and up differ in
-#     type") and qwen4_intake.py flags it on every backend. The fetch therefore
-#     rewrites exactly those seven gate tensors to their up tensor's type with
-#     llama-quantize (align.targets below), every other tensor named at its
-#     current type and so copied byte for byte. All seven changes are upgrades
-#     (4× IQ2_S -> IQ3_XXS, 2× IQ3_XXS -> Q3_K, 1× IQ3_XXS -> IQ3_S), so no
-#     precision is lost; llama-quantize wants importance-matrix data for the
-#     IQ3_XXS targets and gets uniform all-ones entries (align.imatrix: the
-#     ordinary weights-only quantization).
-#   - shard 2 (the 11.52 GB PLE n-gram table as per_layer_token_embd.weight,
-#     IQ4_NL) is downloaded only because llama-quantize loads the model whole —
-#     its tensors are named at their current type so they are copied. Strata
-#     reads the PLE table from the separate Q8_0 download below, as before.
-#   - the draft layer is blk.40 inside shard 1 (Q4_K, the QAT allocation keeps
-#     it there): no sidecar to download. qwen4_mtp_rt.py --experts native packs
-#     it as it is into mtp-rt-blk40 (the route upstream's setup takes for
-#     mtp_in_file builds).
-#   - the vision encoder is the base model's mmproj-BF16 from unsloth's repo —
-#     the pin upstream Strata uses for the GSQ-RCO builds (QUASAR's own mmproj is
-#     the same tower, tensor-identical; only header bytes differ), already on
-#     disk from the previous runs.
-#   - the standalone PLE-Q8_0 table is unchanged: upstream's Q8_0 table for this
-#     family (the same pin ISTA's and UkisAI's rows use), already on disk — the
-#     fetch skips it.
-#   - the expert profile is not a download at all: it is the deterministic
-#     uniform profile qwen4_family.write_uniform_profile generates. The
-#     (layer, expert) usage ranking is quant- and fine-tune-invariant.
+#   - trunk GGUF: QUASAR-QAT's QAT IQ3_XXS of ukisai's Swift fine-tune of
+#     Qwen4-35B-A3B (the reasoning-efficiency fine-tune that cuts thinking
+#     tokens) at the 3-bit size class; same 911-tensor layout as the GSQ-RCO
+#     builds (40 trunk blocks + the in-file blk.40 MTP block). Revision
+#     175f3e4f; pins are the HF tree API's.
+#   - gate/up alignment — QUASAR's QAT allocation sets ffn_gate_exps.weight to
+#     a different type than ffn_up_exps.weight on 7 of 40 layers (blk.2/8/9/26,
+#     blk.17/21, blk.39); the engine's expert formats need one type for the
+#     gate+up pair, so iq_pack refuses those layers. The fetch rewrites exactly
+#     those seven gate tensors to their up tensor's type with llama-quantize
+#     (align.targets) — all upgrades, no precision lost; align.imatrix supplies
+#     the all-ones imatrix entries the IQ3_XXS targets demand.
+#   - shard 2 (the 11.52 GB PLE n-gram table) is downloaded only because
+#     llama-quantize loads the model whole; Strata reads the PLE table from the
+#     separate Q8_0 download.
+#   - draft layer: blk.40 inside shard 1 (Q4_K); no sidecar download.
+#     qwen4_mtp_rt.py --experts native packs it into mtp-rt-blk40.
+#   - vision encoder: the base model's mmproj-BF16 from unsloth's repo (the pin
+#     upstream Strata uses; QUASAR's own mmproj is the same tower).
+#   - expert profile: not a download — the deterministic uniform profile
+#     qwen4_family.write_uniform_profile generates.
 #
-# trunk40Size is 15,129,534,208 B — the split tool's output size for the aligned
-# file. It checks the derivation the IQ3_XXS pin passed: the unaligned QUASAR
-# file's trunk would be 15,024,676,608 B and the seven requantized gates add
-# 4×16,777,216 + 2×12,582,912 + 12,582,912 = 104,857,600 B, the exact difference.
-# The script dies if the split does not reproduce the pin.
+# trunk40Size is 15,129,534,208 B — the split tool's output size for the
+# aligned file; the seven requantized gates add exactly
+# 4×16,777,216 + 2×12,582,912 + 12,582,912 = 104,857,600 B over the unaligned
+# trunk. The script dies if the split does not reproduce the pin.
 #
-# The DFlash2 drafter is RadixArk/Qwen4-35B-A3B-Dflash2 (Apache-2.0), the block-input
-# tap checkpoint Strata's Qwen4 DFlash2 route uses; the repo, revision and every pin
-# (raw files and the packed runtime) are Strata's own (terminal/strata_control/
-# drafting.py QWEN4_*). The fetch packs the safetensors into the engine's Q4_0
-# runtime, converts the selector codebooks to Q4_0 rows (the pack this engine reads:
-# 405 MiB of VRAM against the MTP layer's 541 + 69), and verifies each step against
-# those pins. The converted pack lands under <stateDir>/dflash2/, where the server
-# looks for it (it derives the model data folder from --pack).
+# The DFlash2 drafter is RadixArk/Qwen4-35B-A3B-Dflash2 (Apache-2.0), pinned by
+# Strata's own drafting.py QWEN4_*; the fetch packs the safetensors into the
+# engine's Q4_0 runtime, converts the selector codebooks, verifies each step,
+# and lands the pack under <stateDir>/dflash2/.
 {
   model = {
     quant = "IQ3_XXS";

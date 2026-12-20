@@ -32,8 +32,7 @@ in
         }
 
         /* bg + radius live on window: children paint over the corners of
-           anything rounded below them, so the box is drawn here and
-           mainbox/listview stay transparent (matches the wofi look). */
+           anything rounded below them, so mainbox/listview stay transparent. */
         window {
           background-color: @bg;
           border-radius: ${toString (dp 12)}px;

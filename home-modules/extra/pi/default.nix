@@ -251,19 +251,14 @@ let
     theme = "stylix";
     tuiMode = "fullscreen";
     # Enable the built-in codemode extension next to the default tools
-    # (registered inactive by default). `only`-style entries inherit
-    # pi's default tool selection. Pair with codemode.mode = "only" to
-    # hide active tools from the model entirely.
+    # (registered inactive by default).
     defaultTools = [ "+codemode" ];
     # Native pi setting: lines per mouse-wheel tick in fullscreen mode
-    # ("auto" | 1-100). Replaces the former wheel-scroll.ts extension —
-    # 0.99 passes this to TuiAltScreen directly, and its routeWheel
-    # signature change broke that extension's prototype patch.
+    # ("auto" | 1-100).
     fullscreenWheelScrollLines = 5;
     packages = lib.mapAttrsToList (name: _: "./${name}") dirPlugins;
-    # Claude Code style tool rendering (one-line calls, terse results).
-    # Flip to false to fall back to pi's default boxed tool rendering;
-    # takes effect on restart or /reload.
+    # Claude Code style tool rendering (one-line calls, terse results);
+    # flip to false for pi's default boxed rendering.
     customUi = true;
     # custom-ui renders tool-result images inside the tool row via
     # kitty placeholders; disable pi's built-in Image path, which draws
@@ -276,17 +271,12 @@ in
     # Pi-Bolt (pkgs/pi-bolt): Pi compiled ahead of time, same config, sessions
     # and extensions as pi. `pi` stays a real command, not just a shell alias,
     # so scripts and subprocesses started from anywhere find Pi-Bolt too.
-    # No other wrapper needed — nix-locate (for nix-comma.ts) is already on
-    # PATH via home.packages in home-modules/core/comma/default.nix.
     packages = let
       # Pi-Bolt with this plugin set compiled in (pkgs/pi-bolt/compile.nix):
       # extensions are machine code instead of TypeScript transpiled on every
-      # start, which removes most of the cold-start cost. Compiled-in copies
-      # are used while the deployed file is unchanged; pi falls back to loading
-      # a changed one (a hand-edited extension) from its files.
-      #
-      # Both `pi` and `pi-bolt` must exec this wrapped build (see below), or the
-      # env vars below only apply to whichever entry point happens to use it.
+      # start; a changed deployed file falls back to loading from files. Both
+      # `pi` and `pi-bolt` must exec this wrapped build, or the env vars below
+      # only apply to whichever entry point happens to use it.
       pi-bolt = pkgs.wrapEnv (pkgs.callPackage ../../../pkgs/pi-bolt/compile.nix {
         inherit (pkgs) pi-bolt;
         runtime = pkgs.pi-bolt.compileRuntime;
@@ -305,10 +295,8 @@ in
         PI_OUTPUT_STYLES_HOME = "${config.home.homeDirectory}/.pi/agent";
         # Silence the startup "Update Available" banner: pi-bolt is a Nix store
         # install, so the `pi-bolt update` it suggests cannot write there. Any
-        # non-empty value skips the GitHub release check (empty string does not
-        # — the check is a plain truthiness test on the variable). PI_OFFLINE
-        # is the only switch for the separate "Package Updates Available"
-        # notice, which local-path packages never trigger.
+        # non-empty value skips the check (empty string does not — plain
+        # truthiness test).
         PI_SKIP_VERSION_CHECK = "1";
       };
     in [
@@ -402,9 +390,8 @@ in
           "app.message.dequeue" = "shift+up";
         };
       };
-      # Global (agent-dir) instructions: privilege contract — journalctl and
-      # read-only systemctl work as reed without sudo; elevation needs an
-      # explained polkit prompt. Applies in every working directory.
+      # Global (agent-dir) instructions: the privilege contract — read-only
+      # inspection needs no sudo; elevation needs an explained polkit prompt.
       ".pi/agent/AGENTS.md" = {
         force = true;
         source = ./AGENTS.md;

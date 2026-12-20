@@ -1,49 +1,27 @@
 // custom-ui: custom tool rendering for pi's built-in tools and named
 // third-party tools, attached via pi.registerToolRenderer() (pi ≥ 1.0.1):
-// renderer-only overrides that resolve at render time — restored sessions
-// and later-registered tools included — and chain through next(). No tool
-// is ever re-registered here, so pi's own definitions (and nix-comma's
-// bash) keep executing untouched, and no extension has to own a tool name
-// for rendering's sake.
+// renderer-only overrides that resolve at render time and chain through
+// next(), so no tool is re-registered and every tool keeps executing
+// untouched. Render slots live in lib/custom-ui.ts.
 //
 // One-line calls (`● edit src/foo.ts`), one-line result summaries
 // (`⎿  +12 −3`, `⎿  42 lines`), no boxes — full output on demand via
-// ctrl+o. Render slots live in lib/custom-ui.ts.
+// ctrl+o.
 //
-// `read` keeps its inline kitty-placeholder image rendering (merged from
-// image-history.ts): user-message images, assistant-message images,
-// history fallback cells, and tool-result images inside the read row.
-//
-// Images can be embedded in messages as markdown:
-//   `[[Image #N]](file:///…/image-view/blobs/<sha256>.png)`  (pi-image-view)
-//   `![alt](/abs/path.png)` / `![alt](file:///abs/path.png)` (any message)
-//   `![alt](https://…)` — any image URL, extension not required
-// All render as kitty placeholder rows under a clickable caption link
-// (OSC 8) that opens the original at full resolution. Local PNG goes up
-// as-is; local other formats and all remote URLs are resized+converted to
-// PNG (same pipeline as history cells) into an on-disk cache that the sync
-// transformer serves; remote failures are negative-cached for a day.
-// The cache lives under pi's agent dir (~/.pi/agent/image-cache) — persisted
-// like pi-image-view's user-image blobs, so images survive reboots on
-// impermanence setups. Locally-referenced images also get a persistent
-// path-keyed snapshot, so they keep rendering after their source file is
-// deleted (a /tmp screenshot, for example).
+// Messages can embed images as markdown (`![alt](path-or-URL)`, and
+// `[[Image #N]](file:///…)` blobs from pi-image-view): local PNG goes up
+// as-is, every other format is resized+converted to PNG (kitty f=100
+// requires it) into a persistent cache under the agent dir. `read` keeps
+// inline kitty-placeholder rendering for user/assistant/history images
+// and tool-result images in the read row.
 //
 // `!` shell commands get the zentui-style compact look (accent rail +
 // base01 band, no box) via a prototype patch of BashExecutionComponent
-// (see below). User messages render pi's default look: pi 1.0 dropped the
-// Box around UserMessageComponent's Markdown, which silently fell the old
-// compact-user-message patch back to the default render — and the default
-// (Markdown coloring its own userMessageBg background) looks fine, so the
-// patch was removed.
+// (see below).
 //
-// Third-party tools are covered by name in the renderer map below
-// (pi-web-access's search/fetch/check/content, nix-comma's nix_provision,
-// pi-subagents' subagent) — a tool needs no cooperation from its own
-// extension to be drawn custom. `subagent` is the one that ships its own
-// call/result renderers, so its slot REPLACES them (the resolver spreads the
-// bespoke slot over next()); the rest of pi-subagents' chrome (the async
-// widget, FleetView, /subagents panes) is setWidget UI and stays its own.
+// Third-party tools are covered by name in the renderer map below; a tool
+// that ships its own call/result renderers (pi-subagents' `subagent`) has
+// its slot spread over next() and REPLACES them.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -127,8 +105,7 @@ type HistoryImage = { data: string; mimeType: string };
 // History thumbnails don't need model-grade fidelity — cap the encoded size.
 const HISTORY_MAX_DIMENSION = 800;
 const HISTORY_MAX_BYTES = 3 * 1024 * 1024;
-// PNGs at or below this base64 length are already small (e.g. a cropped
-// screenshot) — skip resizing entirely.
+// PNGs at or below this base64 length skip resizing entirely.
 const SMALL_PNG_BASE64_BYTES = 512 * 1024;
 // Max on-screen size of a history image, in terminal cells.
 const MAX_WIDTH_CELLS = 44;
@@ -146,15 +123,11 @@ const BLOB_MARKER_SOURCE =
 	"\\[{1,2}Image #\\d+\\]{1,2}\\((file:\\/\\/\\/[^)\\n]*\\/image-view\\/blobs\\/[a-f0-9]{64}\\.png)\\)";
 const BLOB_MARKER_RE = new RegExp(BLOB_MARKER_SOURCE, "g");
 const BLOB_MARKER_TEST_RE = new RegExp(BLOB_MARKER_SOURCE);
-// Standard markdown image referencing an absolute local image path, a file://
-// URL, or any http(s) URL. Local PNG is transmitted as-is (with a persistent
-// snapshot kept in step); local other formats and ALL remote URLs are
-// converted to PNG first (see IMAGE_CACHE_DIR below). Remote URLs need no
-// file extension (cataas.com/cat et al.) — the
-// magic-byte sniff decides if it's an image, and failures are negative-
-// cached so re-renders don't refetch. No title support (keep the target
-// charset URL-ish); must not collide with blob markers (those use `[[`, not
-// `![`).
+// Standard markdown image: absolute local path, file:// URL, or http(s)
+// URL — no file extension required (a magic-byte sniff decides, and
+// failures are negative-cached). Local PNG transmits as-is; other local
+// formats and all remote URLs convert to PNG. Must not collide with blob
+// markers (those use `[[`, not `![`).
 const IMAGE_EXT_SOURCE = "(?:png|jpe?g|jfif|webp|gif|bmp|avif|tiff?)";
 const LOCAL_IMAGE_SOURCE =
 	`!\\[[^\\]\\n]*\\]\\((?:file:\\/\\/)?(\\/[^)\\s\\n]+\\.${IMAGE_EXT_SOURCE})\\)`;
@@ -332,12 +305,8 @@ function loadImageData(target: string): string | undefined {
 
 // ── Persistent image cache (kitty f=100 requires PNG) ──────
 
-// Not ~/.cache: this cache holds the only remaining copy of images whose
-// source is gone, so it must persist (".pi" is in the repo's impermanence
-// keep-list; ~/.cache is wiped). Same guarantee pi-image-view's blob store
-// has for user-submitted images — now for agent-embedded ones too. The
-// tradeoff is unbounded growth (pi-image-view made the same call: no
-// automatic deletion until cleanup can be proven safe).
+// Not ~/.cache: this cache holds the only copy of images whose source is
+// gone, and ".pi" survives impermanence where ~/.cache is wiped.
 const IMAGE_CACHE_DIR = join(
 	process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
 	"image-cache",
@@ -371,14 +340,9 @@ function fileImageTargetPath(target: string): string {
 	return target.startsWith("file://") ? fileURLToPath(target) : target;
 }
 
-// Source snapshots: a persistent PNG copy of every locally-referenced image
-// (PNG included), keyed by the source path with an mtime+size meta sidecar
-// for freshness. The transformer prefers the live file but falls back to the
-// snapshot, so an image embedded in a reply keeps rendering after its source
-// is deleted — or after a reboot, since snapshots live in the persisted
-// agent dir. This replaces the old content-keyed (path+mtime+size) conversion
-// cache for local non-PNGs and extends the guarantee to local PNGs, which
-// were previously never cached at all.
+// Source snapshots: a persistent PNG copy of every locally-referenced
+// image, keyed by source path with an mtime+size sidecar. Rendering falls
+// back to the snapshot when the source is deleted or after a reboot.
 
 function snapshotKey(path: string): string {
 	// "source:" prefix keeps path keys disjoint from "remote:" URL keys.
@@ -902,11 +866,10 @@ function imagePortion(
 	return stack;
 }
 
-// ── Read rendering (merged from image-history) ──
+// ── Read rendering ──
 //
-// Renderers only: pi's built-in read keeps executing (it already resolves
-// paths against the session cwd); the tool-renderer resolver below attaches
-// these by tool name at render time.
+// Renderers only: pi's built-in read keeps executing; the resolver
+// attaches these by tool name at render time.
 
 // With the custom style off, read rows keep the native look plus the
 // tool-result image cells (a rendering fix, not a style choice — same

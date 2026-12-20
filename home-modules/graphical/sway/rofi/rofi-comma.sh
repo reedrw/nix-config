@@ -7,8 +7,6 @@ set -e
 rofiArgs="${*}"
 cmd="$(rofi "$rofiArgs" -show run -run-command 'echo {cmd}')"
 
-# Count the number of words in input,
-# if number of word > 1, get command and arguments
 # shellcheck disable=2086
 set -- $cmd
 [ $# -gt 1 ] \

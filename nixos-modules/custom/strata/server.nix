@@ -1,17 +1,12 @@
 # Strata's Terminal: the `strata` command, which sets up a model, serves it and
-# watches it. This is the upstream flake's package shape (a clean copy of
-# terminal/, a Python with the run-time packages, a wrapper that points the CLI
-# at strata.py), against the pinned source and this repo's nixpkgs.
+# watches it. The upstream flake's package shape against the pinned source and
+# this repo's nixpkgs.
 #
-# The service runs `strata serve --profile <config.json>` — the foreground form
-# of the server. The engine and the picture reader come from the config the
-# module generates, so this package carries no GPU code of its own; the
-# LD_LIBRARY_PATH the wrapper adds exists for engines downloaded as prebuilt
-# programs (which need the driver's libcuda), and is inert for the Nix-built
-# engine this module uses. TEXTUAL_COLOR_SYSTEM defaults to "standard" so the
+# The service runs `strata serve --profile <config.json>`; the engine and the
+# picture reader come from the generated config, so this package carries no
+# GPU code of its own. TEXTUAL_COLOR_SYSTEM defaults to "standard" so the
 # monitor's terminal theme emits ANSI SGR codes the terminal's own palette
-# paints; set it in the environment to override (e.g. truecolor for the hex
-# dark/light themes).
+# paints; set it in the environment to override.
 {
   lib,
   stdenv,

@@ -1,20 +1,17 @@
 # Strata's engine: the C++/HIP inference binary, compiled from Strata's source
-# for one AMD GPU target. The engine `strata launch` downloads is a prebuilt
-# program for a generic Linux (an FHS userland runs it); this is the NixOS
-# shape of the same program, linked against nixpkgs' ROCm, so the whole stack
-# lives in the store and survives garbage collection.
+# for one AMD GPU target — the NixOS shape of the prebuilt download, linked
+# against nixpkgs' ROCm, so the whole stack lives in the store and survives
+# garbage collection.
 #
 # ## Why gfx1030
 #
-# The card nixos-desktop runs: an RX 6800/6900-class RDNA2 (gfx1030), the same
-# target the trial in .strata-trial built for. Other cards need their own
-# target (Strata's docs/AMD_HIP.md) or an override of gpuTargets.
+# The card nixos-desktop runs (RX 6800/6900-class RDNA2). Other cards need
+# their own target (Strata's docs/AMD_HIP.md) or a gpuTargets override.
 #
 # ## Why q4_lite geometry
 #
 # STRATA_GEOMETRY names the model shape the kernels are compiled for; the
-# default is flash_next. The Qwen4-35B-A3B IQ3/Q4 packs run on the q4_lite
-# shape, which is what the trial measured (RUN.md: arch qwen4exp_q4_lite).
+# Qwen4-35B-A3B IQ3/Q4 packs run on the q4_lite shape the trial measured.
 {
   lib,
   stdenv,

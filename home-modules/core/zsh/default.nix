@@ -131,8 +131,7 @@ in
         fi
       '';
       initContent = lib.mkMerge [
-        # Instant prompt: print a static lookalike prompt before anything else
-        # loads so startup feels instant. Must run before everything else.
+        # Instant prompt: must run before everything else.
         (lib.mkOrder 500
         ''
           source ${instantZshInit}
@@ -156,7 +155,6 @@ in
 
         unsetopt nomatch
 
-        # fzf/zoxide integrations sourced from pre-baked scripts (no fork at startup)
         if [[ $options[zle] = on ]]; then
           source ${fzfZshInit}
         fi

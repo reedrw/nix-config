@@ -148,11 +148,8 @@ resetToolGroups();
 
 // ── nested calls never join the batch ───────────────────────────
 // pi emits tool_execution_start for a codemode script's nested calls too
-// (parentToolCallId set, id `<parent>/<n>`), even though they never get a
-// transcript row. Treating them as batch members made the parent batch
-// announce "Ran 4 tool calls" for ONE call, demoted the visible row out of the
-// newest-child slot (no auto-open → one-line glance while running, `├─`
-// instead of `╰─`) and left invisible ids as the batch's last child.
+// (id `<parent>/<n>`), even though they never get a transcript row;
+// tracking them made the parent batch count calls that never appeared.
 resetToolGroups();
 trackGroupToolCall("outer");
 trackGroupToolCall("outer/1", "outer");
@@ -220,12 +217,9 @@ if (!settledHeader.includes("Ran 2 tool calls")) throw new Error("settled header
 resetToolGroups();
 
 // ── Streaming thought click: persistent expand + follow mode ──
-// Clicking a STREAMING thought expands it in full (like a tool call row) via
-// streamOpen, which PERSISTS into the settled row. The click also arms the
-// streamExpand follow mode: every following reasoning block streams full
-// until the next streaming click disarms it — but followed blocks settle to
-// the default fold. Distinct from ctrl+t: no per-node walk, and settled
-// rows keep the default depth-3 flags.
+// Clicking a STREAMING thought expands it in full via streamOpen (persisting
+// into the settled row) and arms the streamExpand follow mode: every
+// following reasoning block streams full until the next streaming click.
 resetToolGroups();
 trackThoughtStart(3000); // standalone streaming thought (pending anchor run)
 noteThinkingTiming(3000, { startedAt: 3000 }); // no completedAt → streaming
@@ -282,10 +276,9 @@ for (const id of ["c1", "c2", "c3"]) {
 }
 if (tree.branchScope(2000).contentOpen) throw new Error("ctrl+o collapse must close thinking");
 
-// ctrl+o: the tree follows pi's documented `ctx.ui.getToolsExpanded()`. The
-// input listener runs BEFORE pi's editor action, so the lib reads the flag
-// once at listener time and once on the next tick — only a DIFFERENCE is a
-// gesture. No ToolExecutionComponent prototype patch is installed here.
+// ctrl+o: the tree follows pi's documented `ctx.ui.getToolsExpanded()`; the
+// listener runs before pi's editor action, so only a DIFFERENCE between the
+// two reads is a gesture.
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 let piExpanded = false;
 let pressCtrlO = () => {};
@@ -508,8 +501,7 @@ m = groupMode("q2");
 if (m.batchIndex !== 1 || m.anchorHosted) throw new Error("narrated message's tool must open a bare batch");
 
 // a solo tree carrying a reasoning block auto-expands too: auto-open is
-// uniform (the "no reasoning" clause belongs to the header-CLICK rule, not
-// to auto-open)
+// uniform (the "no reasoning" clause belongs to the header-CLICK rule)
 resetToolGroups();
 trackThoughtStart(700); trackGroupToolCall("st1");
 m = groupMode("st1");
@@ -549,9 +541,8 @@ const callOf = (id) => plainRow(bash.renderCall({ command: "echo hi" }, theme, k
 const resultOf = (id, text = "out\nout2", extra = {}) =>
 	plainRow(bash.renderResult({ content: [{ type: "text", text }] }, { expanded: false, isPartial: false }, theme, kctx(id, { args: { command: "echo hi" }, ...extra })));
 
-// a settled SOLO batch (exactly one tool call) does not collapse: header,
-// call row and output (under the 16-line live cap) stay on screen — only
-// thought branches stay collapsed
+// a settled SOLO batch does not collapse: header, call row and output stay
+// on screen — only thought branches stay collapsed
 trackGroupToolCall("g1", undefined, "bash"); closeBatch();
 let row = callOf("g1");
 if (!row.includes("▾ Ran 1 tool call")) throw new Error(`settled solo header must stay open: ${JSON.stringify(row)}`);
@@ -578,11 +569,9 @@ row = resultOf("g1");
 if (!row.includes("╰─ Bash(echo hi)") || !row.includes("2 lines")) throw new Error(`last-child glance needs the corner: ${JSON.stringify(row)}`);
 if (row.includes("├") || row.includes("│")) throw new Error("last child has no connector");
 
-// a settled SOLO batch stays expanded only for a READING tool
-// (SOLO_EXPANDED_TOOLS: bash/write/read/edit/ls/find/grep). A glance-only
-// tool has nothing below its one line, so it settles closed like any other
-// batch; a call whose tool name is unknown takes the same closed path
-// instead of guessing (the history scan records restored names).
+// a settled SOLO batch stays expanded only for a READING tool; a glance-only
+// tool settles closed, and an unknown tool name takes the closed path
+// instead of guessing.
 resetToolGroups();
 trackGroupToolCall("w1", undefined, "web_search"); closeBatch();
 m = groupMode("w1");
@@ -672,9 +661,8 @@ closeBatch();
 resetToolGroups();
 
 // solo-with-thought running tool: the call row stays visible while
-// streaming and the partial output streams in beside it (auto-open now
-// applies to every running newest child) — it must not duplicate the call
-// row as a second glance line
+// streaming: the partial output streams in beside it — it must not
+// duplicate the call row as a second glance line
 trackThoughtStart(9500);
 trackGroupToolCall("g4");
 if (!callOf("g4").includes("Bash(echo hi)")) throw new Error("partial tool call row must stay visible (solo-with-thought)");
@@ -851,12 +839,9 @@ if (!wFull.includes(longQuery)) throw new Error("expanded call line must show th
 closeBatch();
 resetToolGroups();
 
-// rail-safe wrapping: an over-wide running glance (`Search(<56-col arg>) ·
-// Searching "<80-col query>"` clears 130 cols) must wrap under the tree
-// column like every other row — a plain Text soft-wraps at column 0 and the
-// continuation lands orphaned outside the rail. Non-auto-opened sibling of a
-// running pair renders the live glance path (the newest child is the one
-// auto-opened, its phase goes through resultLine).
+// rail-safe wrapping: an over-wide running glance must wrap under the tree
+// column like every other row — a plain Text soft-wraps at column 0 and
+// orphans the continuation outside the rail.
 resetToolGroups();
 trackGroupToolCall("wp1"); trackGroupToolCall("wp2");
 const wideQ = "long query number ".repeat(8);
@@ -880,9 +865,8 @@ resetToolGroups();
 console.log("OK-WEB-TOOLS");
 
 // ── subagent: tree slot over pi-subagents' own renderers ─────────
-// pi-subagents ships renderCall/renderResult of its own, which draw full-width
-// and rail-less. custom-ui.ts's resolver spreads a bespoke RENDERED_TOOLS slot
-// over next(), so this slot (not the tool's own) is what the transcript draws.
+// custom-ui.ts's resolver spreads a bespoke slot over next(), so this slot —
+// not pi-subagents' own full-width renderers — is what the transcript draws.
 resetToolGroups();
 const subCall = (args, id = "sa1") => plainRow(subagent.renderCall(args, theme, kctx(id, { args })));
 for (const [args, want] of [
@@ -938,10 +922,8 @@ for (const want of ["2 agents", "failed", "⟳ 4"]) {
 	if (!subFailed.includes(want)) throw new Error(`subagent failed glance missing ${JSON.stringify(want)}: ` + subFailed);
 }
 
-// Upstream exit codes carry STATE, not just success: a foreground detach is
-// `exitCode: -2, detached: true` (a NON-error result — the child keeps
-// running), a stop is `exitCode: 1, stopped: true`. Neither may read "failed":
-// the row's own status dot is already green, and the detach is user-requested.
+// Upstream exit codes carry STATE: a foreground detach (`exitCode: -2,
+// detached: true`) and a stop (`stopped: true`) are not failures.
 const stateGlance = (details, extra = {}) => plainRow(subagent.renderResult(
 	{ content: [{ type: "text", text: "" }], details }, { expanded: false, isPartial: false }, theme,
 	kctx("sa1", { args: { agent: "scout" }, isPartial: false, ...extra })));
@@ -967,8 +949,7 @@ const workflowRunning = stateGlance({ mode: "workflow", results: [
 if (!workflowRunning.includes("running") || workflowRunning.includes("complete")) throw new Error("uncollected workflow child must not read complete: " + workflowRunning);
 
 // an async launch receipt settles with NO results and an asyncId while the
-// delegated run keeps going — `done` would be a lie (workflow launches are
-// async by default)
+// delegated run keeps going — `done` would be a lie
 const asyncRow = stateGlance({ mode: "workflow", results: [], asyncId: "0a1b2c3d-4567-8901-2345-678901234567", asyncDir: "/tmp/x" });
 if (!asyncRow.includes("async 0a1b2c3d")) throw new Error("async launch receipt must name the run: " + asyncRow);
 
@@ -1264,13 +1245,10 @@ await waitFor(
 resetToolGroups();
 
 // ── Streaming rows adopt into the tree at their FIRST render ─────
-// pi renders the call row while args still stream, before tool_execution_start
-// tracks it. Once the call's streaming has STARTED (toolcall_start delivered —
-// noteStreamingCall), a live render context (isPartial, executionStarted:false)
-// must adopt the row into the running batch at that very first render: a tree
-// child from frame one, no full-width untracked line, and no reformat snap when
-// execution starts. Adoption is opt-in: only render slots pass a context, so
-// state queries (and the context-free kctx above) stay side-effect free.
+// Once the call's streaming has STARTED, a live render context must adopt the
+// row into the running batch at its first render — a tree child from frame
+// one, no reformat snap when execution starts. Adoption is opt-in: only render
+// slots pass a context, so state queries stay side-effect free.
 resetToolGroups();
 let streamRendered = "";
 const streamArgs = { command: "ec" };
@@ -1410,14 +1388,9 @@ console.log("OK-TREE-WRAP");
 if (typeof installThinkingFold !== "function") throw new Error("installThinkingFold missing");
 if (formatThinkingSeconds(1500) !== "1.5s") throw new Error("formatThinkingSeconds broke");
 if (formatStreamingThinkingSeconds(90_000) !== "1m 30s") throw new Error("formatStreamingThinkingSeconds broke");
-// Pi 0.85 wraps every thinking section in a MouseRegion (per-block
-// click-to-toggle). The fold must peel that wrapper off: it owns the row's
-// interaction (its OSC 8 pi-action links win over MouseRegion on release) and
-// tightenThinkingSpacing matches on RenderedThinkingSection. Left in place,
-// the marked section is never found and reasoning silently falls back to
-// FULL native rendering — the 0.85 "reasoning no longer folds" regression.
-// The installed pi is the real 0.85+ component, so this exercises the exact
-// upstream layout.
+// Pi 0.85 wraps every thinking section in a MouseRegion; the fold must peel
+// it off or the marked section is never found and reasoning silently falls
+// back to FULL native rendering.
 {
 	const foldPatch = installThinkingFoldPatch({});
 	try {
@@ -1442,23 +1415,13 @@ if (formatStreamingThinkingSeconds(90_000) !== "1m 30s") throw new Error("format
 	}
 }
 
-// Compaction-era pi transcript lifecycle: a settled row is compacted
-// (children dropped, rendered lines cached), REPLACED by compactedCopy() →
-// freshCopy — a copy with NO fold state that INHERITS lastMessage, the fold's
-// marker-bearing display clone — and thawed/rebuilt on the next interaction
-// through TWO entries that both bypass the fold's updateContent state guard:
-//   - thaw()/width change → buildContent(this.lastMessage)
-//   - invalidate()/theme change/invalidateOnly → updateContent(this.lastMessage)
-// If either entry adopts the clone as session source data, the next rebuild
-// folds the fold into itself: the reasoning text IS the marker, so the row
-// renders a correct "Thought for Xs" label over the raw
-// ⟪thinking-fold:<ts>:<run>⟫ body. Both entries must resolve the clone
-// through the fold's clone→source WeakMap. Assertions render EXPANDED rows
-// (a click on the thought): collapsed sections hide the body, which blinds
-// a marker check. The installed pi here may predate compaction (the hook is
-// feature-detected), so install a stand-in `buildContent` BEFORE the patch —
-// the shape pi has at extension-load time. Either way the marker must never
-// reach the rendered lines.
+// Compaction REPLACES a settled row with a copy that INHERITS the fold's
+// marker-bearing lastMessage while carrying NO fold state, and thaw/invalidate
+// both bypass the fold's guard — if either adopts the clone as source data,
+// the next rebuild renders the raw marker as the body. Both entries must
+// resolve the clone through the fold's clone→source WeakMap. Assertions render
+// EXPANDED rows: collapsed sections hide the body. The installed pi may
+// predate compaction, so install a stand-in `buildContent` BEFORE the patch.
 const MARKER_PROBE = "thinking-fold:";
 const UNSET_BUILDCONTENT = !("buildContent" in AssistantMessageComponent.prototype);
 if (UNSET_BUILDCONTENT) {
@@ -1576,13 +1539,9 @@ const assertCleanExpanded = (component, what) => {
 }
 console.log("OK-THINK-FOLD-THAW");
 
-// Compaction REPLACES a settled row: `children[i] = children[i].compactedCopy()`.
-// The tree's thought-row invalidator is ONE callback per timestamp, registered
-// by the row's last rebuild — so after the replacement it pointed at the
-// detached original and a toggle repainted a component nobody renders. The
-// symptom: expanding shows the branch label ("Thought for Xs") but no
-// reasoning, and only an unrelated full repaint revives it — the "click a few
-// times before the thinking appears" bug. The invalidator must follow the copy.
+// Compaction REPLACES a settled row, so the timestamp's invalidator must
+// follow the copy — otherwise a toggle repaints the detached original and
+// expanding shows the branch label but no reasoning.
 {
 	const foldPatch = installThinkingFoldPatch({});
 	try {
@@ -1634,12 +1593,9 @@ if (UNSET_COMPACTEDCOPY) delete AssistantMessageComponent.prototype.compactedCop
 if (UNSET_BUILDCONTENT) delete AssistantMessageComponent.prototype.buildContent;
 console.log("OK-THINK-FOLD-COMPACT-COPY");
 
-// Streaming click → full + follow mode: with the thought still streaming
-// (no completedAt), the streamOpen flag renders ALL reasoning lines through
-// the fold renderer (same interaction as clicking a tool call row) and
-// persists across new content. The armed streamExpand mode also renders a
-// FOLLOWING streaming thought in full without its own click; the next
-// streaming click collapses that row and disarms the mode.
+// Streaming click → full + follow mode: streamOpen renders ALL reasoning
+// lines and persists; the armed streamExpand mode renders FOLLOWING streaming
+// thoughts full until the next streaming click disarms it.
 {
 	const foldPatch = installThinkingFoldPatch({});
 	try {
@@ -1695,13 +1651,9 @@ console.log("OK-THINK-FOLD-COMPACT-COPY");
 	}
 }
 // Model-behavior rules: the responses summary rule must key on the OpenAI
-// model family, not the API alone. Proxies serve non-OpenAI models over
-// openai-responses and stream FULL reasoning traces (observed: glm over
-// commandcode, grok over xai/opencode) — classifying them as summary
-// collapsed every standalone streaming thought to a bare label (the
-// "reasoning no longer streams" regression), while in-batch branches stayed
-// preview (they ignore the configured behavior), so only the batch-less case
-// went dark.
+// model family, not the API alone — proxies serve non-OpenAI models over
+// openai-responses and stream FULL traces, which summary would collapse to a
+// bare label.
 {
 	const behaviorOf = (identity) => resolveConfiguredThinkingBehavior(identity) ?? "trace";
 	const cases = [
@@ -1799,9 +1751,8 @@ if (groupMode("vfail").kind !== "child") throw new Error("tracked row must be a 
 const vCall = plainRow(edit.renderCall({ path: "a.ts" }, theme, vctx));
 if (!vCall.includes("tool call")) throw new Error("solo failed edit must host its live batch header");
 if (!vCall.includes("╰─") && !vCall.includes("├─")) throw new Error("failed edit row must carry a tree glyph");
-// a settled NON-edit batch keeps hiding its children like any other (no
-// special case) — a batch holding an edit stays open by default, so the
-// hidden-child probe uses a fresh edit-free batch with plain bash rows
+// a settled NON-edit batch keeps hiding its children like any other; the
+// probe uses a fresh edit-free batch (an edit batch stays open by default)
 resetToolGroups();
 trackGroupToolCall("t9"); trackGroupToolCall("vfail2"); closeBatch();
 if (plainRow(bash.renderCall({ command: "true" }, theme, kctx("vfail2", { args: { command: "true" } }))).length !== 0) {
@@ -1811,10 +1762,9 @@ resetToolGroups();
 console.log("OK-VALIDATION-FAIL-RAIL");
 
 // ── write: syntax highlighting + tail preview while streaming ───
-// The streaming preview used to pin the file's head (and render it flat);
-// what an in-progress write is doing lives at the tail, and the content is
-// highlighted through pi's highlighter (which reads the real theme
-// singleton — the mock theme above only tags roles, it never sees the SGR).
+// The preview shows the TAIL (an in-progress write lives there), highlighted
+// through pi's highlighter — which reads the real theme singleton, not the
+// role-tagging mock.
 initTheme("dark");
 resetToolGroups();
 trackGroupToolCall("w1");
@@ -1829,10 +1779,8 @@ if (!/… \(\d+ earlier lines\)/.test(streamRow)) throw new Error(`trimmed head 
 if (!/\x1b\[38;2;\d+;\d+;\d+mconst/.test(streamRaw)) throw new Error("streaming write preview must syntax-highlight .ts content");
 
 // A newer call taking the batch's auto-open cap must NOT shrink the earlier
-// write's preview: the call-row preview height is fixed (10 rows plus the
-// trim marker), not driven by the tree's result cap. The old code followed
-// outputCap(mode), so each additional write in the same message flipped the
-// previous block 16→10 rows — the vertical jumping.
+// write's preview: the call-row preview height is fixed, not driven by the
+// tree's result cap.
 const streamHeight = write.renderCall(writeArgs, theme, writeCtx).render(120).length;
 trackGroupToolCall("w1-newer");
 const demotedRaw = write.renderCall(writeArgs, theme, writeCtx).render(120).join("\n");
@@ -1864,11 +1812,9 @@ if (!settledRow.includes("const v0 = 0") || !settledRow.includes("const v29 = 29
 }
 if (!/\x1b\[38;2;\d+;\d+;\d+mconst/.test(settledRaw)) throw new Error("settled write output must syntax-highlight");
 
-// Args stream in MODEL order — content-first streams are real (observed in a
-// session: `{"content":…, "path":…}`). The path is unknown for most of the
-// stream, so the preview must still color from the shebang sniff, and the
-// sniffed/remembered language must never override the real path once it
-// arrives.
+// Args stream in MODEL order — content-first streams are real; the preview
+// must color from the shebang sniff while the path is unknown, and the real
+// path must never be overridden by sniff/remembered language.
 const streamBody = Array.from({ length: 40 }, (_, i) => (i % 5 === 4 ? "" : `const value${i} = ${i}; // line ${i}`));
 streamBody.unshift("#!/usr/bin/env node");
 const streamText = streamBody.join("\n");
@@ -1894,9 +1840,8 @@ write.renderCall({ path: "/tmp/demo.ts", content: streamText }, theme, rememberC
 const rememberedRaw = write.renderCall({ content: streamText }, theme, rememberCtx).render(120).join("\n");
 if (!/\x1b\[38;2;\d+;\d+;\d+mconst/.test(rememberedRaw)) throw new Error("remembered exact language must survive later pathless renders");
 
-// Height stability: as the tail window slides, the preview grows to the cap
-// and then keeps a CONSTANT row count — blank source lines no longer make it
-// breathe (wrapTreeText used to swallow them).
+// Height stability: as the tail window slides, the preview keeps a CONSTANT
+// row count — blank source lines no longer make it breathe.
 resetToolGroups();
 trackGroupToolCall("w7");
 const heights = new Set();
@@ -1913,8 +1858,6 @@ resetToolGroups();
 console.log("OK-WRITE-PREVIEW");
 
 // ── read: expanded file contents are syntax-highlighted ─────────
-// (pi's native read renderer highlights through the same table; the tree row
-// used to color every line plain toolOutput.)
 const readCtx = { args: { path: "/tmp/demo.ts" }, isError: false };
 const readRaw = readTextResult(
 	{ content: [{ type: "text", text: "const answer = 42;\nfunction f() { return answer; }" }] },
@@ -1935,9 +1878,8 @@ const readErrorRaw = readTextResult(
 	.join("\n");
 if (/\x1b\[38;2;/.test(readErrorRaw)) throw new Error("read errors must not be syntax-highlighted");
 // The cap note is appended after highlighting and stays muted. Check the note
-// itself, not the line's carried SGR prefix: pi 1.6's highlighter colors plain
-// code text, so a continuation line re-opens the previous line's foreground
-// (`set → 39`), which the tree wrapper emits before the note's own color.
+// itself, not the line's carried SGR prefix: pi 1.6 colors plain code text,
+// so continuation lines re-open the previous line's foreground.
 const readCappedRaw = readTextResult(
 	{ content: [{ type: "text", text: "const a = 1;\nconst b = 2;\nconst c = 3;" }] },
 	{ expanded: true, isPartial: false, language: "typescript" },
@@ -1954,11 +1896,9 @@ if (!readCappedNote || readCappedNoteText === undefined || readCappedNoteText.in
 console.log("OK-READ-HIGHLIGHT");
 
 
-// ── codemode: the script is visible while it streams ─────────────// The tree row used to show only the FIRST line of the script until the model
-// finished writing it (pi's native renderer showed a capped preview of the
-// code itself), and the script then disappeared from the running result as
-// soon as the first nested call streamed in. Both are regressions against the
-// native renderer.
+// ── codemode: the script is visible while it streams ─────────────
+// The script must stay visible while the model writes it and while it
+// executes — both were regressions against pi's native renderer.
 const cmCode = Array.from({ length: 14 }, (_, i) => `const v${i} = await tools.read({ path: "f${i}.ts" });`).join("\n");
 resetToolGroups();
 trackGroupToolCall("cm1");
@@ -1979,11 +1919,10 @@ const cmExpandedRows = codemode
 	.render(120)
 	.join("\n");
 if (!stripSgr(cmExpandedRows).includes("const v13")) throw new Error("expanded streaming preview must show the whole script");
-// Execution start is NOT a phase boundary for the script: pi keeps rendering
-// the call slot, but the result slot does not exist until codemode sends its
-// first nested-call update — and a script with NO nested calls sends none until
-// it finishes. Gating the preview on `executionStarted` left the script
-// invisible for that whole window (the actual "I only see one line" bug).
+// Execution start is NOT a phase boundary: the result slot does not exist
+// until codemode sends its first nested-call update — a script with NO nested
+// calls sends none until it finishes, and gating on `executionStarted` left
+// the script invisible for that whole window.
 resetToolGroups();
 trackGroupToolCall("cm2");
 const cmExecCall = stripSgr(
@@ -2027,13 +1966,9 @@ resetToolGroups();
 console.log("OK-CODEMODE-SCRIPT");
 
 // ── codemode end-to-end through pi's real ToolExecutionComponent ─
-// The slot assertions above cannot see pi's row ASSEMBLY: the CALL slot is
-// always rendered, the RESULT slot only once a result exists. Driving the real
-// component pins the phase where the script must stay visible — execution has
-// started but no result exists yet (codemode sends no update until its first
-// nested call, and a script without nested calls never sends one until it
-// finishes). Rendering the script only in renderResult left exactly that
-// window blank.
+// Pins the phase where the script must stay visible — execution started but
+// no result exists yet (codemode sends no update until its first nested call,
+// and a script without nested calls never sends one until it finishes).
 initTheme("dark");
 resetToolGroups();
 noteStreamingCall("cm-e2e");

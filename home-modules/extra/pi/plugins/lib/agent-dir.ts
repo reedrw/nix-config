@@ -14,7 +14,6 @@ export function agentDir(): string {
 	return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi/agent");
 }
 
-/** A path under the agent directory. */
 export function agentPath(...parts: string[]): string {
 	return join(agentDir(), ...parts);
 }

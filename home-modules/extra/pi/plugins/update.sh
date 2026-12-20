@@ -78,7 +78,7 @@ EOF
 cd "$script_dir"
 
 # Vendored packages (any subdirectory with a package.json that isn't pinned
-# above): report drift from upstream. Rebasing is manual. None at the moment.
+# above): report drift from upstream. Rebasing is manual.
 for pkg_dir in */; do
   [ -f "$pkg_dir/package.json" ] || continue
   name="$(jq -r .name "$pkg_dir/package.json")"
