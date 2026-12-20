@@ -12,11 +12,6 @@
 // dialog, which lives in pin-provider.ts + lib/openrouter.ts — including
 // the pin state and the request injection that enforces it.
 //
-// Plan quota replaces the routing line for gateway models: OpenCode Go's three
-// dollar-metered windows (lib/opencode.ts) and Command Code's two credit
-// windows plus its remaining credit pool (lib/commandcode.ts). Both libs read
-// the provider's own quota endpoint with the session's API key.
-//
 // While the agent is working (between agent_start and agent_settled) the
 // effort label animates: the level's color pulses through grey text, and
 // "maximum" gets a rolling rainbow. A live tok/s meter (rolling 3s window
@@ -33,18 +28,6 @@ import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { linkWrap, registerActionUrlHandler } from "./lib/custom-ui.ts";
-import {
-	ensureOpencodeUsage,
-	isOpencodeGoModel,
-	opencodeUsage,
-	type OpencodeUsage,
-} from "./lib/opencode.ts";
-import {
-	commandcodeUsage,
-	ensureCommandcodeUsage,
-	isCommandcodeModel,
-	type CommandcodeWindow,
-} from "./lib/commandcode.ts";
 import {
 	ensureStrataTelemetry,
 	isStrataModel,
@@ -226,8 +209,8 @@ function bar(pct: number, color: (pct: number) => string = pctColor): string {
   return color(pct) + "█".repeat(filled) + DIM + "░".repeat(empty) + RESET;
 }
 
-function meter(label: string, pct: number, resetSuffix = ""): string {
-  return `${BOLD}${CYAN}${label}${RESET} ${bar(pct)} ${pctColor(pct)}${BOLD}${pct}%${RESET}${resetSuffix}`;
+function meter(label: string, pct: number): string {
+  return `${BOLD}${CYAN}${label}${RESET} ${bar(pct)} ${pctColor(pct)}${BOLD}${pct}%${RESET}`;
 }
 
 // Same style as reset_label in claude-statusline.sh (the rate-limit timers).
@@ -269,48 +252,6 @@ function fmtDuration(ms: number): string {
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 
-// Same style as reset_label in claude-statusline.sh (the rate-limit timers):
-// a dimmed countdown to the window reset, appended after the meter. A days
-// tier is added on top for windows longer than the shell script's 7-day max
-// (the Go plan's monthly window resets ~30 days out). Accepts an ISO stamp
-// (OpenCode Go) or epoch milliseconds (Command Code).
-function resetLabel(resetsAt: string | number | undefined): string {
-  if (resetsAt === undefined) return "";
-  const at = typeof resetsAt === "number" ? resetsAt : Date.parse(resetsAt);
-  const diff = (at - Date.now()) / 1000;
-  if (!Number.isFinite(diff) || diff <= 0) return "";
-  if (diff >= 86400)
-    return ` ${DIM}${Math.floor(diff / 86400)}d${String(Math.floor((diff % 86400) / 3600)).padStart(2, "0")}h${RESET}`;
-  if (diff >= 3600)
-    return ` ${DIM}${Math.floor(diff / 3600)}h${String(Math.floor((diff % 3600) / 60)).padStart(2, "0")}m${RESET}`;
-  if (diff >= 60) return ` ${DIM}${Math.floor(diff / 60)}m${RESET}`;
-  return ` ${DIM}${Math.floor(diff)}s${RESET}`;
-}
-
-// Moon-phase emoji for the monthly meter: the rendered phase tracks the
-// real moon. Sun and moon ecliptic longitudes from the compact trig
-// approximations SunCalc uses (github.com/mourner/suncalc, BSD) — their
-// difference is the phase angle, accurate to well under a degree, far
-// beyond what an 8-emoji scale can express. The old mean-synodic-month
-// trick drifted ~1 day and sat on the 🌑/🌒 boundary half the time.
-const RAD = Math.PI / 180;
-const MOON_PHASE_EMOJI = ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"];
-
-function moonEmoji(now = Date.now()): string {
-  // days since J2000 (suncalc's toDays)
-  const d = now / 86400000 - 0.5 + 2440588 - 2451545;
-  const sunM = RAD * (357.5291 + 0.98560028 * d);
-  const sunL =
-    RAD * (280.46 + 0.9856474 * d) +
-    RAD * 1.9148 * Math.sin(sunM) +
-    RAD * 0.02 * Math.sin(2 * sunM);
-  const moonM = RAD * (134.963 + 13.064993 * d);
-  const moonL = RAD * (218.316 + 13.176396 * d) + RAD * 6.289 * Math.sin(moonM);
-  // 0 new · ¼ first quarter · ½ full · ¾ last quarter
-  const phase = ((((moonL - sunL) / (2 * Math.PI)) % 1) + 1) % 1;
-  return MOON_PHASE_EMOJI[Math.round(phase * 8) % 8];
-}
-
 function repoName(cwd: string): string {
   try {
     const url = execFileSync("git", ["remote", "get-url", "origin"], {
@@ -330,39 +271,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   let tuiRef: { requestRender(): void } | null = null;
   let cachedRepo: string | null = null;
   let uiCtx: any = null;
-
-  // Quota refresh when a plan usage line is (or may be) visible. The render
-  // path also calls ensure, but message_end is where spending actually moved
-  // the bars. Both libs no-op when the current model is not theirs, so one
-  // call covers whichever gateway the session is on.
-  const ensureUsage = (ctx: any) => {
-    const onDone = () => tuiRef?.requestRender();
-    ensureOpencodeUsage(ctx?.model, onDone);
-    ensureCommandcodeUsage(ctx?.model, onDone);
-  };
-
-  // Background prefetch for the quota meters: without this the first click on
-  // the model chip waited on the network before the meters drew. Warm once as
-  // soon as a session exists, then keep the cache fresh every couple of
-  // minutes (the libs' TTL + in-flight dedup still gate the real fetches).
-  // The interval re-reads uiCtx each fire, so a model switch redirects it at
-  // the current gateway; unref'd so it never holds the process open.
-  const QUOTA_PREFETCH_MS = 120_000;
-  let prefetchTimer: ReturnType<typeof setInterval> | null = null;
-
-  const stopPrefetch = () => {
-    if (prefetchTimer) {
-      clearInterval(prefetchTimer);
-      prefetchTimer = null;
-    }
-  };
-
-  const startPrefetch = (ctx: any) => {
-    ensureUsage(ctx);
-    if (prefetchTimer) return;
-    prefetchTimer = setInterval(() => ensureUsage(uiCtx), QUOTA_PREFETCH_MS);
-    prefetchTimer.unref?.();
-  };
 
   // Routing expansion: clicking the model name (or the info line itself)
   // toggles a second footer line describing the OpenRouter routing. Clicks
@@ -386,7 +294,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
         expandedOverride = !isExpanded();
         if (expandedOverride) {
           ensureEndpointData();
-          ensureUsage(uiCtx);
         }
         syncStrataTimer();
         return true;
@@ -396,7 +303,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
       if (url === PIN_URL) {
         expandedOverride = true;
         ensureEndpointData();
-        ensureUsage(uiCtx);
         void openPinDialog(uiCtx, { onRequestRender: () => tuiRef?.requestRender() });
         return true;
       }
@@ -634,16 +540,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
                         width,
                       ),
                     );
-                  } else if (isOpencodeGoModel(model)) {
-                    ensureUsage(ctx);
-                    lines.push(
-                      truncateToWidth(linkWrap(goUsageLine(), ROUTING_URL), width),
-                    );
-                  } else if (isCommandcodeModel(model)) {
-                    ensureUsage(ctx);
-                    lines.push(
-                      truncateToWidth(linkWrap(commandCodeUsageLine(), ROUTING_URL), width),
-                    );
                   } else {
                   const routing = truncateToWidth(linkWrap(routingLine(), ROUTING_URL), width);
                   // sibling span — the button must not sit inside the line's link
@@ -666,8 +562,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   const toggle = (ctx: any) => {
     enabled = !enabled;
     setFooter(ctx, enabled);
-    if (enabled) startPrefetch(ctx);
-    else stopPrefetch();
     syncStrataTimer();
     ctx.ui.notify(enabled ? "Statusline enabled" : "Default footer restored", "info");
   };
@@ -847,62 +741,6 @@ const strataChips = (): Chip[] => {
 	return chips;
 };
 
-// Second footer line for OpenCode Go models: the plan's three
-  // dollar-metered limit windows (rolling 5h, weekly, monthly) as ctx-style
-  // bars, straight from the server's quota endpoint. The whole line carries
-  // the routing toggle link, so clicking it still collapses.
-  const goUsageLine = (): string => {
-    const u = opencodeUsage();
-    if (!u.data && !u.loading) return `${DIM}↳ OpenCode Go: usage unavailable${RESET}`;
-    const windows: [keyof OpencodeUsage, string][] = [
-      // same icons as the claude statusline's rate-limit meters
-      ["rolling", "⌚ 5h"],
-      ["weekly", "📅 wk"],
-      ["monthly", `${moonEmoji()} mo`],
-    ];
-    const bits = windows.map(([key, label]) => {
-      const w = u.data?.[key];
-      const pct = w?.percent;
-      if (typeof pct !== "number" || !Number.isFinite(pct)) {
-        return `${DIM}${label} --%${RESET}`;
-      }
-      return meter(label, Math.round(pct), resetLabel(w?.resetsAt));
-    });
-    return `${DIM}↳ OpenCode Go${RESET} ${DIM}·${RESET} ` + bits.join(`${DIM} · ${RESET}`);
-  };
-
-  // Second footer line for Command Code models: the plan's two credit
-  // windows (rolling 5h, weekly) as the same ctx-style bars, plus what is
-  // left of the credit pool the plan draws from. Percentages are local
-  // arithmetic on the server's used/cap pair — unlike the Go endpoint it
-  // reports amounts, not percentages. Carries the same toggle link.
-  const commandCodeUsageLine = (): string => {
-    const u = commandcodeUsage();
-    if (!u.data && !u.loading) return `${DIM}↳ Command Code: usage unavailable${RESET}`;
-    const windowBit = (label: string, w: CommandcodeWindow | undefined): string => {
-      const pct = w && w.cap > 0 ? (w.used / w.cap) * 100 : null;
-      if (pct == null || !Number.isFinite(pct)) return `${DIM}${label} --%${RESET}`;
-      return meter(label, Math.round(pct), resetLabel(w?.resetAt ?? undefined));
-    };
-    const bits: string[] = [
-      windowBit("⌚ 5h", u.data?.fiveHour),
-      windowBit("📅 wk", u.data?.weekly),
-    ];
-    const credits = u.data?.credits;
-    if (credits) {
-      // remaining + spent is the pool the billing period started from; the
-      // remainder alone is the number that matters at a glance
-      const left = `${YELLOW}$${credits.remaining.toFixed(2)}${RESET}`;
-      const pool =
-        credits.spent === undefined
-          ? ""
-          : ` of ${DIM}$${(credits.remaining + credits.spent).toFixed(2)}${RESET}`;
-      bits.push(`💰 ${left}${pool} ${DIM}left${RESET}`);
-    }
-    const plan = u.data?.planId ? ` ${DIM}${u.data.planId}${RESET}` : "";
-    return `${DIM}↳ Command Code${RESET}${plan} ${DIM}·${RESET} ` + bits.join(`${DIM} · ${RESET}`);
-  };
-
   pi.registerCommand("statusbar", {
     description: "Toggle the statusline footer",
     handler: async (_args, ctx) => toggle(ctx),
@@ -1056,7 +894,6 @@ const strataChips = (): Chip[] => {
     }
     liveRead = 0;
     livePrompt = 0;
-    if (isExpanded()) ensureUsage(uiCtx);
     tuiRef?.requestRender();
   });
 
@@ -1067,8 +904,6 @@ const strataChips = (): Chip[] => {
   });
 
   // Model switches may leave the endpoints cache pointing at the old model.
-  // The background prefetch also needs the freshest model — the quota libs
-  // gate on their own provider id, so pointing them at another model no-ops.
   pi.on("model_select", async (_event, ctx) => {
     uiCtx = ctx;
     syncStrataTimer();
@@ -1081,15 +916,11 @@ const strataChips = (): Chip[] => {
     if (ctx.mode !== "tui") return;
     uiCtx = ctx;
     if (enabled) {
-      // session switch with the footer already up (/new, /fork):
-      // keep the prefetch warm
-      startPrefetch(ctx);
       syncStrataTimer();
       return;
     }
     enabled = true;
     setFooter(ctx, true);
-    startPrefetch(ctx);
     syncStrataTimer();
   });
 
@@ -1114,7 +945,6 @@ const strataChips = (): Chip[] => {
     strataRunLiveSet(false);
     turnStart = null;
     syncTimer(ctx);
-    stopPrefetch();
     if (strataTimer) {
       clearInterval(strataTimer);
       strataTimer = null;
