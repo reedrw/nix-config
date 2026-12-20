@@ -1,0 +1,19 @@
+--- a/engine/src/kernels/cuda/fused_gr.cu	2026-12-20 11:23:51.371022359 -0500
++++ b/engine/src/kernels/cuda/fused_gr.cu	2026-12-20 11:23:53.268437118 -0500
+@@ -5335,8 +5335,15 @@
+     // later launch into a stale-output abort (the Clang-24 gibberish collapses, K>=2-fork class sibling).
+     // A 4-byte D2H probe per decode step (~5 us against 10-30 ms steps): poisoned -> clear the words on
+     // the spot and run the default read THIS tick; the persist read resumes clean on the next one.
++    // The verify window is recorded inside cudaStreamBeginCapture, where a blocking D2H copy is not
++    // capture-capable: it fails and invalidates the stream, and the next launch check reports
++    // "operation failed due to a previous error during capture". Skip the probe while capturing;
++    // bar is clean there (fused_gr_persist_init memsets it and syncs).
++    cudaStreamCaptureStatus cap_state = cudaStreamCaptureStatusNone;
++    const bool capturing = cudaStreamIsCapturing((cudaStream_t) stream, &cap_state) == cudaSuccess &&
++                           cap_state != cudaStreamCaptureStatusNone;
+     unsigned abort_word = 0;
+-    if (st.bar != nullptr) {
++    if (st.bar != nullptr && !capturing) {
+         if (cudaMemcpy(&abort_word, st.bar + 48, sizeof abort_word, cudaMemcpyDeviceToHost) != cudaSuccess) abort_word = 0;
+         if (abort_word != 0u) {
+             cudaMemset(st.bar, 0, 64 * sizeof(unsigned));

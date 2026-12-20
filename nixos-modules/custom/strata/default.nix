@@ -43,9 +43,38 @@
 }:
 let
   cfg = config.custom.strata;
-  # The Strata source: the local sources/ flake (importFlake style), pinned
-  # there to the rev nixos-desktop's trial ran.
-  strataSrc = (util.importFlake ./sources).inputs.strata;
+  # The local sources/ flake (importFlake style), pinned to the revs the trial
+  # ran: `strata` is upstream, `NoTensorStrata` the RDNA2-tuned fork.
+  sources = util.importFlake ./sources;
+  strataSrc = sources.inputs.strata;
+
+  # The engine version, read from a source tree so the package and the binary
+  # cannot disagree (mirrors the logic in engine.nix).
+  strataVersion = src:
+    let
+      line = lib.findFirst (l: lib.hasPrefix "project(strata VERSION" l) "project(strata VERSION 0.0.0"
+        (lib.splitString "\n" (builtins.readFile "${src}/engine/CMakeLists.txt"));
+    in
+    builtins.elemAt (lib.splitString " " line) 2;
+
+  # The upstream engine build. The fork below reuses it and only repoints the
+  # source and adds its fork-specific patch; flags and deps are shared.
+  strataEngine = pkgs.callPackage ./engine.nix { inherit strataSrc; };
+
+  # The engine packages, keyed by the sources-flake input they build from;
+  # {option}`engineVariant` picks one. The fork overrideAttrs the upstream build.
+  engines = {
+    strata = strataEngine;
+    NoTensorStrata = strataEngine.overrideAttrs (prev: {
+      src = sources.inputs.NoTensorStrata;
+      version = strataVersion sources.inputs.NoTensorStrata;
+      # hc-persist-capture.patch: the fork's STRATA_HC_PERSIST=1 default has
+      # the hyper-connection poison probe issue a blocking cudaMemcpy inside a
+      # capture, invalidating it; the patch skips the probe while capturing.
+      # Fork-specific, so it lives here, not in engine.nix.
+      patches = [ ./hc-persist-capture.patch ];
+    });
+  };
 
   # The service's own directory: logs, learned profiles, XDG state. Created by
   # StateDirectory at first start; the model files below it are the user's.
@@ -180,10 +209,21 @@ in
       description = lib.mdDoc "The Strata Terminal (`strata serve`); carries no engine of its own.";
     };
 
+    engineVariant = lib.mkOption {
+      type = lib.types.str;
+      default = "strata";
+      example = "NoTensorStrata";
+      description = lib.mdDoc ''
+        Which engine variant to build: a key of the module's `engines`
+        attrset. The default is the upstream `strata` build; override (e.g.
+        `NoTensorStrata`) to build a fork (see ./sources/flake.nix).
+      '';
+    };
+
     enginePackage = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ./engine.nix { inherit strataSrc; };
-      defaultText = lib.literalExpression "pkgs.callPackage ./engine.nix { }";
+      default = engines.${cfg.engineVariant};
+      defaultText = lib.literalExpression "engines.<engineVariant>";
       description = lib.mdDoc ''
         The inference engine. Override for another GPU target or model shape:
         `pkgs.callPackage ./engine.nix { gpuTargets = [ "gfx1100" ]; }`.

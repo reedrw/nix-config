@@ -2,7 +2,8 @@
   "nodes": {
     "root": {
       "inputs": {
-        "strata": "strata"
+        "strata": "strata",
+        "NoTensorStrata": "NoTensorStrata"
       }
     },
     "strata": {
@@ -19,6 +20,23 @@
         "owner": "Niko1221",
         "repo": "Strata",
         "rev": "eb6613fa60b2cf8ce565bd240950988ff67baf22",
+        "type": "github"
+      }
+    },
+    "NoTensorStrata": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797657632,
+        "narHash": "sha256-86rVZgb1IrY01Jomb2lmPLshqHQm8stlfzpKkabas5w=",
+        "owner": "fgroo",
+        "repo": "NoTensorStrata",
+        "rev": "411d2de266b6dcbd1852c283618e2f470fd17661",
+        "type": "github"
+      },
+      "original": {
+        "owner": "fgroo",
+        "repo": "NoTensorStrata",
+        "rev": "411d2de266b6dcbd1852c283618e2f470fd17661",
         "type": "github"
       }
     }
