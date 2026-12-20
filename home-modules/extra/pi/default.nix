@@ -359,14 +359,17 @@ in
                 id = "qwen4-35b-a3b";
                 name = "Qwen4 35B A3B";
                 reasoning = true;
+                # The server only understands off/low/high/xhigh for this
+                # model; null hides pi's extra levels instead of aliasing
+                # them onto the nearest supported one.
                 thinkingLevelMap = {
                   off = "off";
-                  minimal = "low";
+                  minimal = null;
                   low = "low";
-                  medium = "high";
+                  medium = null;
                   high = "high";
                   xhigh = "xhigh";
-                  max = "xhigh";
+                  max = null;
                 };
                 input = [ "text" "image" ];
                 contextWindow = 262144;
