@@ -128,12 +128,14 @@ let
         export STRATA_MODEL_MANIFEST=${lib.escapeShellArg modelManifestJson}
         export STRATA_MODEL_TARGET="''${STRATA_MODEL_TARGET:-${stateDir}}"
         export STRATA_LOOPGUARD_DIR=${lib.escapeShellArg loopguardDir}
+        export STRATA_ALIGN_TOOL=${./quasar-align.py}
       '';
     in
     pkgs.writeShellApplication {
       name = "strata-fetch-model";
       runtimeInputs = [
         (pkgs.callPackage ./prep-tools.nix { inherit strataSrc; })
+        pkgs.llama-cpp
         pkgs.curl
         pkgs.jq
         pkgs.coreutils
@@ -464,10 +466,8 @@ in
       # StateDirectory. See the persistence note in the host's strata.nix.
       environment.STRATA_MODEL_TARGET = "/var/lib/private/strata";
       serviceConfig = {
-        Type = "oneshot";
+        Type = "exec";
         ExecStart = lib.getExe cfg.modelFetch.package;
-        # The download and the preparation take a while; no start timeout.
-        TimeoutStartSec = 0;
       };
     };
   };

@@ -1,14 +1,17 @@
-# Strata on this host: base Qwen4-35B-A3B at ISTA-DASLab's GSQ-RCO IQ3_XXS
-# with the DFlash2 drafter (RadixArk/Qwen4-35B-A3B-Dflash2, packed by the fetch
-# into dflash2/ under the state dir), 262K context, CPU vision. The MTP layer
+# Strata on this host: QUASAR-QAT's quantization-aware (QAT) IQ3_XXS of
+# UkisAI's Swift fine-tune of Qwen4-35B-A3B with the DFlash2 drafter
+# (RadixArk/Qwen4-35B-A3B-Dflash2, packed by the fetch into dflash2/ under the
+# state dir), 262K context, CPU vision. The fetch aligns the seven layers whose
+# gate/up expert types differ (see the manifest) before the split. The MTP layer
 # (in-file blk.40) stays on disk as the fallback the server starts when the
 # DFlash2 pack is missing. The model files live under /var/lib/strata (outside
 # the store). `modelFetch` installs a one-shot service that downloads the pinned
-# files (each checked against a sha256) and prepares them there; run it once with
-# `systemctl start strata-model-fetch`, then start the server with
-# `systemctl start strata` (not at boot: the expert cache holds the GPU while
-# it runs). The files of the previous Swift run stay in the same directory
-# under their old names; they are no longer referenced and can be deleted.
+# files (each checked against a sha256) and prepares them there; run it once
+# with `systemctl start strata-model-fetch`, then start the server with
+# `systemctl start strata` (not at boot: the expert cache holds the GPU while it
+# runs). The files of the earlier runs (ISTA's IQ3_XXS, the UkisAI IQ3_S and
+# QUASAR IQ3_S downloads) stay in the same directory under their old names;
+# they are no longer referenced and can be deleted.
 {
   # Model state and logs live under /var/lib/strata, which the service sees
   # through systemd's own StateDirectory bind mount. The persist mount lives at
@@ -34,13 +37,13 @@
     host = "0.0.0.0";
     openFirewall = true;
     modelFetch.enable = true;
-    modelName = "qwen4-35b-a3b-gsq-rco-iq3_xxs";
+    modelName = "qwen4-35b-a3b-quasar-iq3_xxs";
     arch = "qwen4exp_q4_lite";
-    tokenizer = "/var/lib/strata/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs/tokenizer";
+    tokenizer = "/var/lib/strata/packs/qwen4-35b-a3b-quasar-iq3_xxs/tokenizer";
     args = [
-      "--pack" "/var/lib/strata/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs"
-      "--native" "/var/lib/strata/models/qwen4-35b-a3b/trunk40-GSQ-RCO-IQ3_XXS.gguf"
-      "--native-dense-gguf" "/var/lib/strata/models/qwen4-35b-a3b/trunk40-GSQ-RCO-IQ3_XXS.gguf"
+      "--pack" "/var/lib/strata/packs/qwen4-35b-a3b-quasar-iq3_xxs"
+      "--native" "/var/lib/strata/models/qwen4-35b-a3b/trunk40-QUASAR-IQ3_XXS.gguf"
+      "--native-dense-gguf" "/var/lib/strata/models/qwen4-35b-a3b/trunk40-QUASAR-IQ3_XXS.gguf"
       "--ple-gguf" "/var/lib/strata/models/qwen4-35b-a3b/Qwen4-35B-A3B-PLE-Q8_0.gguf"
       "--expert-profile" "/var/lib/strata/models/qwen4-35b-a3b/expert-profile-40x256-q4_k_xl.bin"
       "--expert-cache" "auto"
@@ -80,7 +83,7 @@
     vision = {
       enable = true;
       mmproj = "/var/lib/strata/models/qwen4-35b-a3b/mmproj-base-BF16.gguf";
-      model = "/var/lib/strata/models/qwen4-35b-a3b/trunk40-GSQ-RCO-IQ3_XXS.gguf";
+      model = "/var/lib/strata/models/qwen4-35b-a3b/trunk40-QUASAR-IQ3_XXS.gguf";
       threads = 8;
     };
   };

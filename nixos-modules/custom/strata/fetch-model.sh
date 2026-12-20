@@ -1,8 +1,8 @@
 #! /usr/bin/env bash
 # Fetch and prepare the measured Strata IQ3 model into the state directory.
 # Loaded by custom.strata.modelFetch.package (writeShellApplication), which
-# prepends the exports for STRATA_MODEL_MANIFEST, STRATA_MODEL_TARGET and
-# STRATA_LOOPGUARD_DIR.
+# prepends the exports for STRATA_MODEL_MANIFEST, STRATA_MODEL_TARGET,
+# STRATA_LOOPGUARD_DIR and STRATA_ALIGN_TOOL.
 #
 # Everything is pinned: each download is checked against the manifest's sha256
 # and size, and the derived files are built by Strata's own preparation tools
@@ -11,11 +11,15 @@
 #
 # Layout produced (matches the paths the service's run config points at):
 #   <target>/models/qwen4-35b-a3b/
-#     Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf  raw shard 1 (download)
+#     Swift-Qwen4-35B-A3B-QUASAR-IQ3_XXS-00001-of-00002.gguf  raw shard 1 (download)
+#     Swift-Qwen4-35B-A3B-QUASAR-IQ3_XXS-00002-of-00002.gguf  raw shard 2 (download; the PLE
+#                                                      n-gram table — llama-quantize loads the
+#                                                      model whole, Strata does not read it)
 #     mmproj-base-BF16.gguf                             vision encoder (download)
 #     Qwen4-35B-A3B-PLE-Q8_0.gguf                       PLE table     (download)
-#     trunk40-GSQ-RCO-IQ3_XXS.gguf                      trunk view    (derived)
-#     mtp-rt-blk40/                                     MTP runtime   (derived, from blk.40 of shard 1)
+#     quasar-iq3xxs-aligned.gguf                        gate/up-aligned GGUF (derived, llama-quantize)
+#     trunk40-QUASAR-IQ3_XXS.gguf                       trunk view    (derived, from the aligned file)
+#     mtp-rt-blk40/                                     MTP runtime   (derived, from blk.40 of the aligned file)
 #                         + draft_vocab.bin (the English/code draft subset, copied)
 #     dflash2-src/                                      DFlash2 drafter download (config.json,
 #                         model.safetensors; the repo's LICENSE goes beside the pack)
@@ -23,7 +27,7 @@
 #   <target>/dflash2/                                   DFlash2 drafter pack (derived)
 #                         qwen4-35b-a3b-dflash2.q4_0-selq4.pack + LICENSE — where the
 #                         server looks for it (the data folder it derives from --pack)
-#   <target>/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs/       expert-index pack (derived)
+#   <target>/packs/qwen4-35b-a3b-quasar-iq3_xxs/       expert-index pack (derived)
 #                         tokenizer/chat_template.jinja gets the loop guard (derived step)
 
 manifest="${STRATA_MODEL_MANIFEST:?STRATA_MODEL_MANIFEST is not set}"
@@ -107,17 +111,60 @@ profile_sha="$(jq -r '.model.profileSha256' "$manifest")"
 mdir="$target/$mdir_rel"
 pack="$target/$pack_rel"
 shard1="$target/$(dest_of trunkShard1)"
-trunk40="$mdir/$trunk40_rel"
-profile="$mdir/$profile_rel"
+shard2="$target/$(dest_of trunkShard2)"
 mtp_rt="$mdir/mtp-rt-blk40"
 
+# --- derived: the gate/up alignment (llama-quantize) -------------------------
+
+# QUASAR's QAT allocation is per tensor and sets ffn_gate_exps.weight to a
+# different type than ffn_up_exps.weight on seven layers; iq_pack and the
+# engine's native expert format need one type for the gate+up pair, and the
+# packer refuses such a layer ("gate and up differ in type"). llama-quantize
+# rewrites exactly those seven gate tensors to their up tensor's type: the
+# tensor-type file names every tensor of both shards at its current type, and
+# a tensor whose target type equals its current type is copied byte for byte.
+# align.targets (the seven changes, all upgrades) and align.imatrix (the four
+# IQ3_XXS targets, for which llama-quantize demands importance-matrix data —
+# uniform all-ones entries = weights-only quantization) are applied by
+# quasar-align.py, which reads the pinned shards' headers. llama-quantize loads
+# the model whole, so shard 2 must sit beside shard 1 under its split name.
+aligned_rel="$(jq -r '.model.align.file' "$manifest")"
+aligned_size="$(jq -r '.model.align.size' "$manifest")"
+aligned="$mdir/$aligned_rel"
+if ok_size "$aligned" "$aligned_size"; then
+  log "align: already present ($(basename "$aligned"))"
+else
+  log "align: requantizing the seven mismatched gate tensors (llama-quantize)"
+  align_dir="$mdir/.align"
+  rm -rf "$align_dir"
+  mkdir -p "$align_dir"
+  python3 "${STRATA_ALIGN_TOOL:?STRATA_ALIGN_TOOL is not set}" \
+    --gguf "$shard1" --gguf2 "$shard2" --manifest "$manifest" \
+    --types-out "$align_dir/tensor-types.txt" \
+    --imatrix-out "$align_dir/imatrix.dat" \
+    || die "align: could not build the llama-quantize inputs"
+  llama-quantize --allow-requantize \
+    --tensor-type-file "$align_dir/tensor-types.txt" \
+    --imatrix "$align_dir/imatrix.dat" \
+    "$shard1" "$aligned.tmp" "$(jq -r '.model.quant' "$manifest")" \
+    || { rm -rf "$align_dir" "$aligned.tmp"; die "align: llama-quantize failed"; }
+  rm -rf "$align_dir"
+  ok_size "$aligned.tmp" "$aligned_size" \
+    || { rm -f "$aligned.tmp"; die "align: unexpected size after llama-quantize"; }
+  mv "$aligned.tmp" "$aligned"
+  log "align: aligned ($(basename "$aligned"))"
+fi
+
 # --- derived: the 40-block trunk view (the engine's --native) ---------------
+
+trunk40="$mdir/$trunk40_rel"
+profile="$mdir/$profile_rel"
 
 if ok_size "$trunk40" "$trunk40_size"; then
   log "trunk40: already present"
 else
-  log "trunk40: splitting the trunk view out of shard 1"
-  strata-qwen4-split --gguf "$shard1" --out "$trunk40"
+  log "trunk40: splitting the trunk view out of the aligned file"
+  strata-qwen4-split --gguf "$aligned" --out "$trunk40"
   ok_size "$trunk40" "$trunk40_size" || die "trunk40: unexpected size after split"
 fi
 
@@ -127,7 +174,7 @@ if ok_file "$pack/index.txt" && ok_file "$pack/dense.bin" && ok_file "$pack/toke
   log "pack: already present"
 else
   log "pack: building the expert-index pack"
-  # --compat-bf16: the IQ3_XXS GGUF stores the small projections quantized;
+  # --compat-bf16: the GSQ-RCO GGUFs store the small projections quantized;
   # the engine reads them as BF16, so the pack dequantizes them (nearest-even,
   # experts and the PLE table untouched). What the trial's pack was built with.
   strata-iq-pack --gguf "$trunk40" --out "$pack" --compat-bf16
@@ -163,11 +210,11 @@ fi
 if ok_file "$mtp_rt/dense.bin" && ok_file "$mtp_rt/experts.bin"; then
   log "mtp-rt: already present"
 else
-  log "mtp-rt: packing the blk.40 draft layer out of shard 1"
-  # The GSQ-RCO file carries Qwen's updated draft layer as blk.40 (Q4_K);
-  # --experts native packs it as it is (the route upstream's setup takes for
-  # mtp_in_file builds — no sidecar download).
-  strata-qwen4-mtp-rt --gguf "$shard1" --out "$mtp_rt" --experts native
+  log "mtp-rt: packing the blk.40 draft layer out of the aligned file"
+  # The file carries its draft layer as blk.40 (Q4_K, untouched by the gate/up
+  # alignment); --experts native packs it as it is (the route upstream's setup
+  # takes for mtp_in_file builds — no sidecar download).
+  strata-qwen4-mtp-rt --gguf "$aligned" --out "$mtp_rt" --experts native
   ok_file "$mtp_rt/dense.bin" || die "mtp-rt: produced no dense.bin"
   ok_file "$mtp_rt/experts.bin" || die "mtp-rt: produced no experts.bin"
 fi
