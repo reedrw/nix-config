@@ -390,8 +390,8 @@ in
           "app.message.dequeue" = "shift+up";
         };
       };
-      # Global (agent-dir) instructions: the privilege contract — read-only
-      # inspection needs no sudo; elevation needs an explained polkit prompt.
+      # Global (agent-dir) instructions: avoid running as root; read-only
+      # inspection (journalctl, read-only systemctl) needs none.
       ".pi/agent/AGENTS.md" = {
         force = true;
         source = ./AGENTS.md;
