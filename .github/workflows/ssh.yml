@@ -1,24 +1,14 @@
 name: "SSH Debug"
 on:
-  workflow_dispatch:
-    inputs:
-      method:
-        description: 'Use ngrok or tmate?'
-        required: true
-        default: 'ngrok'
-      ref:
-        description: 'Choose branch or commit to checkout.'
-        required: true
-        default: 'main'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  id-token: write # for the tailscale action to mint a JWT from GitHub
+
 jobs:
-  tmate:
-    if: github.event.inputs.method == 'tmate'
-    name: Start connection via tmate
-    strategy:
-      matrix:
-        cachixName:
-          - reedrw
-
+  tailscale:
+    name: Start SSHD
     runs-on: ubuntu-latest
     steps:
     - name: Cleanup Disk
@@ -42,152 +32,85 @@ jobs:
 
     - name: Checkout repository
       uses: actions/checkout@v7
-      with:
-        fetch-depth: 0
-        ref: ${{ github.event.inputs.ref }}
+
+    - name: Enable Nix sandboxing
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
     - name: Install Lix
-      uses: canidae-solutions/lix-quick-install-action@v5
+      run: |
+        curl -sSfL https://install.lix.systems/lix -o /tmp/lix-install.sh
+        NIX_INSTALLER_NO_CONFIRM=1 sh /tmp/lix-install.sh install --no-confirm
 
     - name: Install Cachix
       uses: cachix/cachix-action@v17
       continue-on-error: true
       with:
         useDaemon: false
-        name: ${{ matrix.cachixName }}
+        name: reedrw
         signingKey: '${{ env.CACHIX_SIGNING_KEY }}'
         pushFilter: '(-source$|-src$|\.tar\.gz$|\.xpi$)'
 
     - name: Set NIX_CONFIG
       run: |
-        echo "NIX_CONFIG<<EOF" >> $GITHUB_ENV
-        nix eval --impure --raw --expr 'let
+        nix_config=$(nix eval --impure --raw --expr 'let
           mapAttrsToList = f: attrs: builtins.attrValues (builtins.mapAttrs f attrs);
-          pipe = builtins.foldl'\'\ '(x: f: f x);
+          pipe = builtins.foldl'\'' (x: f: f x);
         in pipe (import ./flake.nix).nixConfig [
-          (mapAttrsToList (n: v:
-            "${n} = ${
+          (mapAttrsToList (n: v: "${n} = ${
               if builtins.isList v
               then builtins.concatStringsSep " " v
               else v
             }")
           )
           (builtins.concatStringsSep "\n")
-        ]' >> $GITHUB_ENV
-        echo >> $GITHUB_ENV
-        echo "EOF" >> $GITHUB_ENV
+        ]')
+        printf 'NIX_CONFIG<<EOF\n%s\nEOF\n' "$nix_config" >> $GITHUB_ENV
+        # also persist for interactive SSH sessions (env vars are step-scoped)
+        mkdir -p ~/.config/nix
+        printf '%s\n' "$nix_config" > ~/.config/nix/nix.conf
 
     - name: Set NIX_PATH
       run: |
-        echo "NIX_PATH<<EOF" >> $GITHUB_ENV
-        nix eval --impure --raw --expr 'let
+        nix_path=$(nix eval --impure --raw --expr 'let
           mapAttrsToList = f: attrs: builtins.attrValues (builtins.mapAttrs f attrs);
-          pipe = builtins.foldl'\'\ '(x: f: f x);
+          pipe = builtins.foldl'\'' (x: f: f x);
         in pipe (import ./repo/compat.nix).inputs [
           (mapAttrsToList (n: v: "${n}=${v.outPath}"))
           (builtins.concatStringsSep ":")
-        ]' >> $GITHUB_ENV
-        echo >> $GITHUB_ENV
-        echo "EOF" >> $GITHUB_ENV
+        ]')
+        printf 'NIX_PATH<<EOF\n%s\nEOF\n' "$nix_path" >> $GITHUB_ENV
+        # env vars are step-scoped; export them to interactive SSH sessions
+        sudo tee /etc/profile.d/ssh-debug-env.sh > /dev/null <<EOF
+        export NIX_CONFIG='$NIX_CONFIG'
+        export NIX_PATH='$nix_path'
+        EOF
+        for rc in ~/.bashrc ~/.profile; do
+          cat >> "$rc" <<EOF
+        export NIX_CONFIG='$NIX_CONFIG'
+        export NIX_PATH='$nix_path'
+        EOF
+        done
 
-    - name: Start SSH via tmate
-      uses: P3TERX/ssh2actions@v1.0.0
-      env:
-        TELEGRAM_BOT_TOKEN: ${{ env.NOTIFICATION_TOKEN }}
-        TELEGRAM_CHAT_ID: ${{ env.NOTIFICATION_CHAT_ID }}
-
-  ngrok:
-    if: github.event.inputs.method != 'tmate'
-    name: Start connection via ngrok
-    strategy:
-      matrix:
-        cachixName:
-          - reedrw
-
-    runs-on: ubuntu-latest
-    steps:
-    - name: Cleanup Disk
-      run: |
-        function cleanup-disk-space() {
-          sudo rm -rfv /usr/local/lib/android || true
-          sudo rm -rfv /opt/ghc || true
-          sudo rm -rfv /usr/local/.ghcup || true
-        }
-        cleanup-disk-space &
-
-    - name: Install Doppler CLI
-      uses: dopplerhq/cli-action@v3
-
-    - name: Pass all secrets to next steps
-      run: |
-        while read -rd $'' line; do echo "$line" >> $GITHUB_ENV; done < <( doppler secrets download --no-file --format=json | jq "." | grep -v 'DOPPLER_\(CONFIG\|ENVIRONMENT\|PROJECT\)' | jq -r 'to_entries|map("\(.key)<<EOF\n\(.value)\nEOF\u0000")[]' )
-        while read -r line; do echo "::add-mask::$line"; done < <( doppler secrets download --no-file --format=json | jq "." | grep -v 'DOPPLER_\(CONFIG\|ENVIRONMENT\|PROJECT\)' | jq -r 'to_entries|map("\(.value)\u0000")[]' )
-      env:
-        DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-
-    - name: Checkout repository
-      uses: actions/checkout@v7
+    - name: Join runner to tailnet
+      uses: tailscale/github-action@v4
       with:
-        ref: ${{ github.event.inputs.ref }}
+        oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        audience: ${{ secrets.TS_AUDIENCE }}
+        tags: tag:ci
+        hostname: ssh-debug-${{ github.run_id }}
+        args: --ssh
 
-    - name: Install Lix
-      uses: canidae-solutions/lix-quick-install-action@v5
-
-    - name: Install Cachix
-      uses: cachix/cachix-action@v17
-      continue-on-error: true
-      with:
-        useDaemon: false
-        name: ${{ matrix.cachixName }}
-        signingKey: '${{ env.CACHIX_SIGNING_KEY }}'
-        pushFilter: '(-source$|-src$|\.tar\.gz$|\.xpi$)'
-
-    - name: Set NIX_CONFIG
+    - name: Keep alive for interactive SSH
       run: |
-        echo "NIX_CONFIG<<EOF" >> $GITHUB_ENV
-        nix eval --impure --raw --expr 'let
-          mapAttrsToList = f: attrs: builtins.attrValues (builtins.mapAttrs f attrs);
-          pipe = builtins.foldl'\'\ '(x: f: f x);
-        in pipe (import ./flake.nix).nixConfig [
-          (mapAttrsToList (n: v:
-            "${n} = ${
-              if builtins.isList v
-              then builtins.concatStringsSep " " v
-              else v
-            }")
-          )
-          (builtins.concatStringsSep "\n")
-        ]' >> $GITHUB_ENV
-        echo >> $GITHUB_ENV
-        echo "EOF" >> $GITHUB_ENV
-
-    - name: Set NIX_PATH
-      run: |
-        echo "NIX_PATH<<EOF" >> $GITHUB_ENV
-        nix eval --impure --raw --expr 'let
-          mapAttrsToList = f: attrs: builtins.attrValues (builtins.mapAttrs f attrs);
-          pipe = builtins.foldl'\'\ '(x: f: f x);
-        in pipe (import ./repo/compat.nix).inputs [
-          (mapAttrsToList (n: v: "${n}=${v.outPath}"))
-          (builtins.concatStringsSep ":")
-        ]' >> $GITHUB_ENV
-        echo >> $GITHUB_ENV
-        echo "EOF" >> $GITHUB_ENV
-
-    - name: Start SSH via ngrok
-      uses: P3TERX/ssh2actions@v1.0.0
-      with:
-        mode: ngrok
-      env:
-        NGROK_REGION: us
-        NGROK_TOKEN: ${{ env.NGROK_TOKEN }}
-        SSH_PASSWORD: ${{ env.SSH_PASSWORD }}
-        TELEGRAM_BOT_TOKEN: ${{ env.NOTIFICATION_TOKEN }}
-        TELEGRAM_CHAT_ID: ${{ env.NOTIFICATION_CHAT_ID }}
-
-    - name: Send notification
-      uses: yanzay/notify-telegram@v0.1.0
-      with:
-        chat: ${{ env.NOTIFICATION_CHAT_ID }}
-        token: ${{ env.NOTIFICATION_TOKEN }}
-        status: ${{ env.WORKFLOW_CONCLUSION }}
+        node="ssh-debug-${{ github.run_id }}"
+        {
+          echo "### SSH Debug (tailscale)"
+          echo ""
+          echo "- node: \`$node\`"
+          echo "- connect: \`tailscale ssh runner@$node\`"
+        } >> "$GITHUB_STEP_SUMMARY"
+        echo "ssh-debug: idle — connect with: tailscale ssh runner@$node"
+        while true; do
+          echo "ssh-debug: idle at t=${SECONDS}s (node $node)"
+          sleep 60
+        done
