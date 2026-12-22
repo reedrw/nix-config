@@ -1,33 +1,29 @@
 #! /usr/bin/env bash
-# Fetch and prepare the measured Strata IQ3 model into the state directory.
+# Fetch and prepare the selected Strata IQ3 model variant into the state
+# directory. The manifest is the one {option}`custom.strata.modelVariant`
+# picks (model-manifest.nix); the module merges it with the shared downloads.
 # Loaded by custom.strata.modelFetch.package (writeShellApplication), which
-# prepends the exports for STRATA_MODEL_MANIFEST, STRATA_MODEL_TARGET,
-# STRATA_LOOPGUARD_DIR and STRATA_ALIGN_TOOL.
+# prepends the exports for STRATA_MODEL_MANIFEST, STRATA_MODEL_TARGET and
+# STRATA_CHAT_TEMPLATE.
 #
 # Everything is pinned: each download is checked against the manifest's sha256
 # and size, and the derived files are built by Strata's own preparation tools
 # from those downloads. Re-running is safe — a file that already verifies is
 # skipped, so an interrupted run (or a partial one) resumes where it left off.
 #
-# Layout produced (matches the paths the service's run config points at):
+# Layout produced (matches the paths the service's run config points at; the
+# file names come from the manifest):
 #   <target>/models/qwen4-35b-a3b/
-#     Swift-Qwen4-35B-A3B-QUASAR-IQ3_XXS-00001-of-00002.gguf  raw shard 1 (download)
-#     Swift-Qwen4-35B-A3B-QUASAR-IQ3_XXS-00002-of-00002.gguf  raw shard 2 (download; the PLE
-#                                                      n-gram table — llama-quantize loads the
-#                                                      model whole, Strata does not read it)
-#     mmproj-base-BF16.gguf                             vision encoder (download)
-#     Qwen4-35B-A3B-PLE-Q8_0.gguf                       PLE table     (download)
-#     quasar-iq3xxs-aligned.gguf                        gate/up-aligned GGUF (derived, llama-quantize)
-#     trunk40-QUASAR-IQ3_XXS.gguf                       trunk view    (derived, from the aligned file)
-#     mtp-rt-blk40/                                     MTP runtime   (derived, from blk.40 of the aligned file)
+#     <variant shard 1>.gguf                             raw shard 1 (download)
+#     <variant mmproj>.gguf                              vision encoder (download)
+#     Qwen4-35B-A3B-PLE-Q8_0.gguf                       PLE table     (download, shared)
+#     trunk40-<variant>.gguf                             trunk view    (derived, from shard 1)
+#     mtp-rt-<variant>-blk40/                            MTP runtime   (derived, from blk.40 of the
+#                                                      trunk source; the directory name is the
+#                                                      manifest's model.mtpRtDir)
 #                         + draft_vocab.bin (the English/code draft subset, copied)
-#     dflash2-src/                                      DFlash2 drafter download (config.json,
-#                         model.safetensors; the repo's LICENSE goes beside the pack)
-#     expert-profile-40x256-q4_k_xl.bin                 profile       (derived)
-#   <target>/dflash2/                                   DFlash2 drafter pack (derived)
-#                         qwen4-35b-a3b-dflash2.q4_0-selq4.pack + LICENSE — where the
-#                         server looks for it (the data folder it derives from --pack)
-#   <target>/packs/qwen4-35b-a3b-quasar-iq3_xxs/       expert-index pack (derived)
+#     expert-profile-40x256-q4_k_xl.bin                 profile       (derived, shared)
+#   <target>/packs/<variant pack>/                      expert-index pack (derived)
 #                         tokenizer/chat_template.jinja gets the loop guard (derived step)
 
 manifest="${STRATA_MODEL_MANIFEST:?STRATA_MODEL_MANIFEST is not set}"
@@ -111,45 +107,16 @@ profile_sha="$(jq -r '.model.profileSha256' "$manifest")"
 mdir="$target/$mdir_rel"
 pack="$target/$pack_rel"
 shard1="$target/$(dest_of trunkShard1)"
-shard2="$target/$(dest_of trunkShard2)"
-mtp_rt="$mdir/mtp-rt-blk40"
+mtp_rt="$mdir/$(jq -r '.model.mtpRtDir // "mtp-rt-blk40"' "$manifest")"
 
-# --- derived: the gate/up alignment (llama-quantize) -------------------------
+# --- derived: the trunk source ----------------------------------------------
 
-# QUASAR's QAT allocation sets ffn_gate_exps.weight to a different type than
-# ffn_up_exps.weight on seven layers; the engine's expert formats need one
-# type for the gate+up pair and the packer refuses such layers.
-# llama-quantize rewrites exactly those seven gate tensors to their up tensor's
-# type (align.targets, all upgrades; align.imatrix supplies the importance-
-# matrix data the IQ3_XXS targets demand); quasar-align.py builds the inputs
-# from the pinned shards' headers. Shard 2 must sit beside shard 1 under its
-# split name — llama-quantize loads the model whole.
-aligned_rel="$(jq -r '.model.align.file' "$manifest")"
-aligned_size="$(jq -r '.model.align.size' "$manifest")"
-aligned="$mdir/$aligned_rel"
-if ok_size "$aligned" "$aligned_size"; then
-  log "align: already present ($(basename "$aligned"))"
-else
-  log "align: requantizing the seven mismatched gate tensors (llama-quantize)"
-  align_dir="$mdir/.align"
-  rm -rf "$align_dir"
-  mkdir -p "$align_dir"
-  python3 "${STRATA_ALIGN_TOOL:?STRATA_ALIGN_TOOL is not set}" \
-    --gguf "$shard1" --gguf2 "$shard2" --manifest "$manifest" \
-    --types-out "$align_dir/tensor-types.txt" \
-    --imatrix-out "$align_dir/imatrix.dat" \
-    || die "align: could not build the llama-quantize inputs"
-  llama-quantize --allow-requantize \
-    --tensor-type-file "$align_dir/tensor-types.txt" \
-    --imatrix "$align_dir/imatrix.dat" \
-    "$shard1" "$aligned.tmp" "$(jq -r '.model.quant' "$manifest")" \
-    || { rm -rf "$align_dir" "$aligned.tmp"; die "align: llama-quantize failed"; }
-  rm -rf "$align_dir"
-  ok_size "$aligned.tmp" "$aligned_size" \
-    || { rm -f "$aligned.tmp"; die "align: unexpected size after llama-quantize"; }
-  mv "$aligned.tmp" "$aligned"
-  log "align: aligned ($(basename "$aligned"))"
-fi
+# Every variant's RCO-IQ3_XXS quantization matches gate and up types on every
+# layer, so there is nothing for llama-quantize to realign and the trunk view
+# is split from shard 1 directly (shard 2, the PLE n-gram table, is not
+# downloaded at all). A manifest that ever needs the gate/up alignment step
+# would re-add an align block and the llama-quantize branch here.
+trunk_src="$shard1"
 
 # --- derived: the 40-block trunk view (the engine's --native) ---------------
 
@@ -159,8 +126,8 @@ profile="$mdir/$profile_rel"
 if ok_size "$trunk40" "$trunk40_size"; then
   log "trunk40: already present"
 else
-  log "trunk40: splitting the trunk view out of the aligned file"
-  strata-qwen4-split --gguf "$aligned" --out "$trunk40"
+  log "trunk40: splitting the trunk view out of the trunk source"
+  strata-qwen4-split --gguf "$trunk_src" --out "$trunk40"
   ok_size "$trunk40" "$trunk40_size" || die "trunk40: unexpected size after split"
 fi
 
@@ -170,9 +137,10 @@ if ok_file "$pack/index.txt" && ok_file "$pack/dense.bin" && ok_file "$pack/toke
   log "pack: already present"
 else
   log "pack: building the expert-index pack"
-  # --compat-bf16: the GSQ-RCO GGUFs store the small projections quantized;
-  # the engine reads them as BF16, so the pack dequantizes them (nearest-even,
-  # experts and the PLE table untouched). What the trial's pack was built with.
+  # --compat-bf16: the GSQ-RCO and RCO GGUFs store the small projections
+  # quantized; the engine reads them as BF16, so the pack dequantizes them
+  # (nearest-even, experts and the PLE table untouched). What the trial's pack
+  # was built with.
   strata-iq-pack --gguf "$trunk40" --out "$pack" --compat-bf16
   ok_file "$pack/index.txt" || die "pack: iq_pack produced no index.txt"
   ok_file "$pack/tokenizer/vocab.json" || die "pack: no tokenizer built"
@@ -180,23 +148,19 @@ fi
 
 # --- derived: the chat-template loop guard ----------------------------------
 
-# The tokenizer template is the stock Qwen4 template iq_pack exported from the
-# GGUF. The loop guard v2 (apply_loopguard_v2.py + loopguard-v2.patch, vendored
-# under STRATA_LOOPGUARD_DIR) cuts a replayed thinking block back to where its
-# loop began, drops the short lines that end the kept part, and drops a short
-# line an earlier replayed block already holds; a v1-guarded template is
-# migrated in place. Idempotent; a missing or ambiguous anchor fails the fetch
-# loudly.
+# The tokenizer template iq_pack exports is the stock Qwen4 template; the
+# guard is the v2 rule already baked into the template the looping-fix repo
+# ships (STRATA_CHAT_TEMPLATE), which Strata's packs have run since
+# 2026-12-12. Place it over the pack's template instead of patching it:
+# idempotent — skip if the template already carries the guard.
 tpl="$pack/tokenizer/chat_template.jinja"
 if [ ! -f "$tpl" ]; then
   die "chat template: $tpl is missing (the pack's tokenizer step should have built it)"
 elif grep -q "guard_thinking" "$tpl"; then
   log "chat template: loop guard v2 already present"
 else
-  log "chat template: applying the loop guard v2"
-  python3 "${STRATA_LOOPGUARD_DIR:?STRATA_LOOPGUARD_DIR is not set}/apply_loopguard_v2.py" "$tpl" "$tpl.guarded" \
-    || die "chat template: the loop guard could not be applied"
-  mv "$tpl.guarded" "$tpl"
+  log "chat template: placing the loop guard v2 template"
+  install -m644 "${STRATA_CHAT_TEMPLATE:?STRATA_CHAT_TEMPLATE is not set}" "$tpl"
   log "chat template: guarded"
 fi
 
@@ -205,11 +169,11 @@ fi
 if ok_file "$mtp_rt/dense.bin" && ok_file "$mtp_rt/experts.bin"; then
   log "mtp-rt: already present"
 else
-  log "mtp-rt: packing the blk.40 draft layer out of the aligned file"
-  # The file carries its draft layer as blk.40 (Q4_K, untouched by the gate/up
-  # alignment); --experts native packs it as it is (the route upstream's setup
-  # takes for mtp_in_file builds — no sidecar download).
-  strata-qwen4-mtp-rt --gguf "$aligned" --out "$mtp_rt" --experts native
+  log "mtp-rt: packing the blk.40 draft layer out of the trunk source"
+  # The file carries its draft layer as blk.40 (Q4_K, gate == up, untouched by
+  # any gate/up alignment); --experts native packs it as it is (the route
+  # upstream's setup takes for mtp_in_file builds — no sidecar download).
+  strata-qwen4-mtp-rt --gguf "$trunk_src" --out "$mtp_rt" --experts native
   ok_file "$mtp_rt/dense.bin" || die "mtp-rt: produced no dense.bin"
   ok_file "$mtp_rt/experts.bin" || die "mtp-rt: produced no experts.bin"
 fi
@@ -227,51 +191,6 @@ if [ -f "$vocab_src" ] && ! cmp -s "$vocab_src" "$mtp_rt/draft_vocab.bin"; then
   install -Dm644 "$vocab_src" "$mtp_rt/draft_vocab.bin"
 fi
 
-# --- derived: the DFlash2 drafter pack (RadixArk/Qwen4-35B-A3B-Dflash2) -------
-
-# The server finds the pack under <target>/dflash2/ (derived from --pack);
-# the engine reads the Q4_0-selector conversion (405 MiB of VRAM, against the
-# MTP layer's 541 + 69). Built the way upstream's fetch builds it: pack the
-# pinned safetensors, verify, convert the selector codebooks, verify. The raw
-# download can be deleted once the pack verifies.
-
-df2_dir="$target/$(jq -r '.dflash2.dir' "$manifest")"
-df2_pack="$df2_dir/$(jq -r '.dflash2.packFile' "$manifest")"
-df2_pack_size="$(jq -r '.dflash2.packSize' "$manifest")"
-df2_pack_sha="$(jq -r '.dflash2.packSha256' "$manifest")"
-df2_q4_size="$(jq -r '.dflash2.q4PackSize' "$manifest")"
-df2_q4_sha="$(jq -r '.dflash2.q4PackSha256' "$manifest")"
-df2_st="$target/$(dest_of df2Weights)"
-df2_cfg="$target/$(dest_of df2Config)"
-
-if ok_sha "$df2_pack" "$df2_pack_sha"; then
-  log "dflash2 pack: already present"
-else
-  log "dflash2 pack: packing the drafter out of the pinned safetensors"
-  mkdir -p "$df2_dir"
-  tmp_q4="$df2_dir/.q4_0-intermediate.pack"
-  tmp_selq4="$df2_dir/.selq4-intermediate.pack"
-  rm -f "$tmp_q4" "$tmp_selq4"
-
-  strata-dflash2-pack "$df2_st" "$df2_cfg" "$tmp_q4" --q4_0 \
-    || { rm -f "$tmp_q4" "$tmp_selq4"; die "dflash2 pack: the Q4_0 pack step failed"; }
-  if ! ok_size "$tmp_q4" "$df2_q4_size" || ! ok_sha "$tmp_q4" "$df2_q4_sha"; then
-    rm -f "$tmp_q4" "$tmp_selq4"
-    die "dflash2 pack: the Q4_0 intermediate does not verify"
-  fi
-
-  strata-dflash2-pack --convert-selector "$tmp_q4" "$tmp_selq4" \
-    || { rm -f "$tmp_q4" "$tmp_selq4"; die "dflash2 pack: the selector conversion failed"; }
-  if ! ok_size "$tmp_selq4" "$df2_pack_size" || ! ok_sha "$tmp_selq4" "$df2_pack_sha"; then
-    rm -f "$tmp_q4" "$tmp_selq4"
-    die "dflash2 pack: the converted pack does not verify"
-  fi
-
-  mv "$tmp_selq4" "$df2_pack"
-  rm -f "$tmp_q4"
-  log "dflash2 pack: verified"
-fi
-
 # --- derived: the uniform expert profile ------------------------------------
 
 if ok_sha "$profile" "$profile_sha"; then
@@ -286,8 +205,5 @@ fi
 
 log "making the model files world-readable"
 chmod -R a+rX "$target/models" "$target/packs"
-if [ -d "$target/dflash2" ]; then
-  chmod -R a+rX "$target/dflash2"
-fi
 
 log "done — $target is ready; start the service with: systemctl start strata"

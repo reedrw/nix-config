@@ -7,32 +7,23 @@
 # The CPU reader is what nixos-desktop runs: a GPU encoder would keep 1-1.4 GB
 # of VRAM the expert cache uses, and the trial measured the CPU reader at a
 # few seconds per picture in system RAM (~1 GB) instead.
+#
+# Takes the engine derivation instead of the source tree: the engine already
+# pins the tree and reads its version from it, so the reader builds from the
+# same tree as the engine it serves and the two cannot disagree.
 {
   lib,
   stdenv,
   cmake,
   ninja,
-  strataSrc,
+  strataEngine,
 }:
-let
-  # The Terminal's version, read from the source so the package cannot
-  # disagree with the CLI it ships beside.
-  version =
-    let
-      line = lib.findFirst (l: lib.hasPrefix "PRODUCT_VERSION" l) "PRODUCT_VERSION = \"0.0.0\""
-        (lib.splitString "\n" (builtins.readFile "${strataSrc}/terminal/strata_cli/__init__.py"));
-    in
-    builtins.elemAt (lib.splitString "\"" line) 1;
-in
+
 stdenv.mkDerivation {
   pname = "strata-vision";
-  inherit version;
-  src = strataSrc;
-  # The source is the whole Strata tree (a directory store path): the cmake
-  # hook runs in a build/ directory inside its root, and the reader's
-  # CMakeLists.txt is two levels down, in terminal/tools/vision. Its
-  # CMakeLists.txt reaches engine/cmake/ relative to the tree it is in, so
-  # the whole tree has to be the source.
+  inherit (strataEngine) version src;
+  # Whole-tree source: the reader's CMakeLists sits two levels down and reaches
+  # engine/cmake/ relative to the tree.
   cmakeDir = "../terminal/tools/vision";
 
   nativeBuildInputs = [
@@ -41,7 +32,6 @@ stdenv.mkDerivation {
   ];
 
   cmakeFlags = [
-    # The AVX2 release baseline, as Strata's release readers ship with.
     (lib.cmakeBool "STRATA_PORTABLE" true)
     (lib.cmakeBool "STRATA_VISION_CUDA" false)
     (lib.cmakeBool "STRATA_VISION_HIP" false)
@@ -52,9 +42,7 @@ stdenv.mkDerivation {
   ninjaFlags = [ "strata-vision" ];
 
   installPhase = ''
-    runHook preInstall
     install -Dm755 bin/strata-vision $out/bin/strata-vision
-    runHook postInstall
   '';
 
   meta = {

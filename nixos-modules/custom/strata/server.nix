@@ -11,26 +11,25 @@
   lib,
   stdenv,
   makeWrapper,
-  patch,
   python3,
   zlib,
   strataSrc,
 }:
 let
-  # The version is read from the code, so the package and `strata --version`
-  # cannot disagree.
+  # The Terminal's version, read from the code so the package and
+  # `strata --version` cannot disagree.
   version =
     let
       line = lib.findFirst (l: lib.hasPrefix "PRODUCT_VERSION" l) "PRODUCT_VERSION = \"0.0.0\""
         (lib.splitString "\n" (builtins.readFile "${strataSrc}/terminal/strata_cli/__init__.py"));
     in
-    builtins.elemAt (lib.splitString "\"" line) 1;
+    lib.head (builtins.match ''PRODUCT_VERSION = "([^"]*)"'' line);
 
   # What the Terminal and the API server import at run time: the pins of
   # terminal/requirements.txt plus what setup.py adds (textual for the launch
   # and monitor screens) and the optional-hop imports (jsonschema, truststore,
   # zstandard). nixpkgs' versions are the pins or newer.
-  runtimePackages = ps: with ps; [
+  python = python3.withPackages (ps: with ps; [
     certifi
     jinja2
     jsonschema
@@ -45,8 +44,7 @@ let
     truststore
     tqdm
     zstandard
-  ];
-  python = python3.withPackages runtimePackages;
+  ]);
 in
 stdenv.mkDerivation {
   pname = "strata";
@@ -64,42 +62,38 @@ stdenv.mkDerivation {
       ]);
   };
 
-  nativeBuildInputs = [ makeWrapper patch ];
+  # Local patch: the `terminal` theme (the default) paints the views with the
+  # terminal's own ANSI palette instead of hardcoded hex pastels.
+  patches = [ ./patches/ansi-theme.patch ];
+
+  nativeBuildInputs = [ makeWrapper ];
 
   dontConfigure = true;
   dontBuild = true;
 
   installPhase = ''
-    runHook preInstall
-    # Local patch: the `terminal` theme (the default) paints the views with the
-    # terminal's own ANSI palette instead of hardcoded hex pastels.
-    patch -p1 < ${./ansi-theme.patch}
     mkdir -p $out/share/strata
     cp -a . $out/share/strata
-    # The released Terminal carries a private interpreter in `python/` and a
-    # VERSION file; strata_cli/cli.py looks for exactly those two to know that
-    # its own folder is not writable and that an install goes to the per-user
-    # folder. The store is not writable in the same way.
+
+    # `python/` and `VERSION` are the markers cli.py uses to treat this folder
+    # as a Terminal bundle, so installs go to the per-user folder instead of the
+    # read-only store folder.
     ln -s ${python} $out/share/strata/python
     echo "${version}" > $out/share/strata/VERSION
-    # The zsh completion from `strata complete --shell zsh`, as a
-    # site-functions file. Three edits to the generated snippet: the
-    # `#compdef strata` header, which compinit's scan requires to register
-    # the command at all; dropping the snippet's `compinit` line, since this
-    # file runs mid-completion as the autoloaded _strata; and a tail that
-    # completes the first TAB, before the compdef registration exists.
+
+    # The generated zsh completion as a site-functions file: the `#compdef`
+    # header registers the command, the snippet's `compinit` line is dropped
+    # (this runs mid-completion), and the tail covers the first TAB.
     mkdir -p $out/share/zsh/site-functions
-    {
-      echo '#compdef strata'
-      (cd $out/share/strata && ./python/bin/python strata.py complete --shell zsh) \
-        | sed -e '/^autoload -U +X compinit/d'
-      cat <<'STRATA-ZSH-TAIL'
-if [ -z "''${COMP_WORDS:-}" ]; then
-  _bash_complete -F _strata
-fi
-STRATA-ZSH-TAIL
-    } > $out/share/zsh/site-functions/_strata
-    runHook postInstall
+    local completion=$out/share/zsh/site-functions/_strata
+    echo '#compdef strata' > "$completion"
+    (cd $out/share/strata && ./python/bin/python strata.py complete --shell zsh) \
+      | sed '/^autoload -U +X compinit/d' >> "$completion"
+    cat >> "$completion" <<'STRATA-ZSH-TAIL'
+    if [ -z "''${COMP_WORDS:-}" ]; then
+      _bash_complete -F _strata
+    fi
+    STRATA-ZSH-TAIL
   '';
 
   postFixup = ''

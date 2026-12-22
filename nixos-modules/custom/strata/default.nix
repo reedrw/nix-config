@@ -4,11 +4,15 @@
 # (the flake input `strata`), so the whole stack is reproducible and survives
 # garbage collection.
 #
-# ## Why the service is not started at boot by default
+# ## Why the service does not hold the GPU at boot by default
 #
-# The engine fills the GPU with its expert cache for as long as it runs, so on
-# a desktop it starves games and other GPU users. `autoStart = false` leaves it
-# to `systemctl start strata`.
+# The service starts at boot by default, but the engine holds the GPU's expert
+# cache only while the model is loaded, not merely while the service runs.
+# `lazyLoad` is on by default: the engine and the vision encoder come up on the
+# first request, so a boot-time service does not hold the GPU until something
+# asks for it. `idleUnloadSeconds` releases the cache when idle, and
+# `autoStart = false` is the blunter switch that leaves the whole service to
+# `systemctl start strata`.
 #
 # ## Why the model files are not in the store
 #
@@ -43,19 +47,21 @@ let
   # ran: `strata` is upstream, `NoTensorStrata` the RDNA2-tuned fork.
   sources = util.importFlake ./sources;
   strataSrc = sources.inputs.strata;
+  loopingFixSrc = sources.inputs.loopingFix;
 
   # The engine version, read from a source tree so the package and the binary
   # cannot disagree (mirrors the logic in engine.nix).
   strataVersion = src:
-    let
-      line = lib.findFirst (l: lib.hasPrefix "project(strata VERSION" l) "project(strata VERSION 0.0.0"
-        (lib.splitString "\n" (builtins.readFile "${src}/engine/CMakeLists.txt"));
-    in
-    builtins.elemAt (lib.splitString " " line) 2;
+    lib.head (
+      builtins.match ''project\(strata VERSION ([^ ]*).*''
+        (lib.findFirst (l: lib.hasPrefix "project(strata VERSION" l) "project(strata VERSION 0.0.0"
+          (lib.splitString "\n" (builtins.readFile "${src}/engine/CMakeLists.txt")))
+    );
 
   # The upstream engine build. The fork below reuses it and only repoints the
   # source and adds its fork-specific patch; flags and deps are shared.
   strataEngine = pkgs.callPackage ./engine.nix { inherit strataSrc; };
+  prepTools = pkgs.callPackage ./prep-tools.nix { inherit strataSrc; version = strataEngine.version; };
 
   # The engine packages, keyed by the sources-flake input they build from;
   # {option}`engineVariant` picks one. The fork overrideAttrs the upstream build.
@@ -68,9 +74,43 @@ let
       # the hyper-connection poison probe issue a blocking cudaMemcpy inside a
       # capture, invalidating it; the patch skips the probe while capturing.
       # Fork-specific, so it lives here, not in engine.nix.
-      patches = [ ./hc-persist-capture.patch ];
+      patches = [ ./patches/hc-persist-capture.patch ];
     });
   };
+
+  # The model manifests, keyed by {option}`modelVariant` — one entry per model
+  # variant, plus `shared` (the downloads every variant reuses). The selected
+  # entry's `model` block and `files` are merged with `shared` into the manifest
+  # {option}`modelFetch.package` downloads from (see ./model-manifest.nix).
+  models = import ./model-manifest.nix;
+  modelVariants = lib.removeAttrs models [ "shared" ];
+  selectedModel = models.${cfg.modelVariant};
+  modelManifest = {
+    model = selectedModel.model;
+    files = models.shared.files ++ selectedModel.files;
+  };
+
+  # The paths the selected variant's manifest fixes, for the run config and
+  # the option defaults the host does not have to spell out: the model
+  # directory under the state dir, the shared PLE table's destination, and the
+  # engine arguments that name the variant's files (--pack, --native, …, --mtp).
+  # {option}`args` carries the host's own arguments; the module prepends these.
+  modelDir = "${stateDir}/${selectedModel.model.dir}";
+  pleFile = (lib.head (lib.filter (f: f.id == "pleQ8") modelManifest.files)).dest;
+  modelArgs = [
+    "--pack"
+    "${stateDir}/${selectedModel.model.packDir}"
+    "--native"
+    "${modelDir}/${selectedModel.model.trunk40File}"
+    "--native-dense-gguf"
+    "${modelDir}/${selectedModel.model.trunk40File}"
+    "--ple-gguf"
+    "${stateDir}/${pleFile}"
+    "--expert-profile"
+    "${modelDir}/${selectedModel.model.profileFile}"
+    "--mtp"
+    "${modelDir}/${selectedModel.model.mtpRtDir}"
+  ];
 
   # The service's own directory: logs, learned profiles, XDG state. Created by
   # StateDirectory at first start; the model files below it are the user's.
@@ -84,7 +124,7 @@ let
       _: v: v != null
     ) {
         exe = lib.getExe cfg.enginePackage;
-        args = cfg.args ++ [
+        args = modelArgs ++ cfg.args ++ [
           "--max-context"
           (toString cfg.maxContext)
         ];
@@ -128,54 +168,33 @@ let
 
   engineConfig = pkgs.writeText "strata-service.json" (builtins.toJSON engineSettings);
 
-  # The pinned inputs of the measured IQ3 model, and the fetch+prepare script
-  # that downloads them and builds the derived files under the state directory
-  # (see ./model-manifest.nix and ./fetch-model.sh). All lazy: only a host that
-  # opts into modelFetch builds them.
+  # The pinned inputs of the selected model variant, and the fetch+prepare
+  # script that downloads them and builds the derived files under the state
+  # directory (see ./model-manifest.nix and ./fetch-model.sh). All lazy: only a
+  # host that opts into modelFetch builds them.
   modelManifestJson = pkgs.writeText "strata-model-manifest.json" (
-    builtins.toJSON (import ./model-manifest.nix)
+    builtins.toJSON modelManifest
   );
-  # The chat-template loop guard, vendored byte-for-byte from
-  # clothes-pin/Qwen4-35B-A3B-NVFP4-Strata's chat-template/ directory:
-  #   loopguard_v2.py      sha256 0d301d745d872c876ae788898083fbe47a717b090e210c73be00c56fbd82e932
-  #   loopguard-v2.patch   sha256 792d1b95d4e7d0170482617098a86e13b7072cc77f618efc6388eeed5acdf340
-  #   loopguard.patch      sha256 d55125c2aecff090974866daebac93e149fba1c5300e289db5271ebf86f68081
-  # (loopguard.patch is v1, kept so a v1-guarded template can be stripped back
-  # to stock on the way to v2.) Upstream ships no v2 template applier —
-  # loopguard_v2.py is the rule's reference and apply_loopguard.py is v1-only
-  # — so apply_loopguard_v2.py is local: the same anchor mechanism, the
-  # official v2 hunks, plus the v1->v2 migration. fetch-model.sh runs it on
-  # the pack's tokenizer template — the stock Qwen4 template iq_pack exported
-  # from the GGUF — cutting a replayed thinking block back to where its loop
-  # began, dropping the short lines that end the kept part and the filler an
-  # earlier block already holds, so a looping block cannot seed the next one.
-  loopguardDir = pkgs.runCommand "strata-loopguard" { }
-    ''
-      mkdir -p $out
-      cp ${./apply_loopguard_v2.py} $out/apply_loopguard_v2.py
-      cp ${./loopguard-v2.patch} $out/loopguard-v2.patch
-      cp ${./loopguard.patch} $out/loopguard.patch
-      cp ${./loopguard_v2.py} $out/loopguard_v2.py
-    '';
+  # The guarded chat template: the stock Qwen4 template with the loop-guard v2
+  # rule baked in; fetch-model.sh places it over the stock template iq_pack
+  # exports from the GGUF, instead of patching that template itself.
+  chatTemplate = "${loopingFixSrc}/templates/qwen4-chat-template.loopguard-v2.jinja";
   modelFetchScript =
     let
       header = ''
         export STRATA_MODEL_MANIFEST=${lib.escapeShellArg modelManifestJson}
         export STRATA_MODEL_TARGET="''${STRATA_MODEL_TARGET:-${stateDir}}"
-        export STRATA_LOOPGUARD_DIR=${lib.escapeShellArg loopguardDir}
-        export STRATA_ALIGN_TOOL=${./quasar-align.py}
+        export STRATA_CHAT_TEMPLATE=${lib.escapeShellArg chatTemplate}
       '';
     in
     pkgs.writeShellApplication {
       name = "strata-fetch-model";
       runtimeInputs = [
-        (pkgs.callPackage ./prep-tools.nix { inherit strataSrc; })
-        pkgs.llama-cpp
+        prepTools
         pkgs.curl
         pkgs.jq
         pkgs.coreutils
         pkgs.diffutils
-        pkgs.python3
       ];
       text = header + builtins.readFile ./fetch-model.sh;
     };
@@ -185,9 +204,11 @@ in
     enable = lib.mkEnableOption "the Strata inference server";
 
     autoStart = lib.mkEnableOption "starting Strata at boot" // {
+      default = true;
+      defaultText = lib.literalMD "true";
       description = lib.mdDoc ''
-        Whether the service starts at boot. Off by default: the engine holds
-        the GPU's expert cache for as long as it runs.
+        Whether the service starts at boot. On by default; the GPU is held by
+        the loaded model, not the running service.
       '';
     };
 
@@ -195,7 +216,10 @@ in
       starting the API with the model unloaded: the engine and the vision
       encoder start with the first request (the server's `lazy_load` config
       key; a CLI flag would reach the engine, which does not know it)
-    '';
+    '' // {
+      default = true;
+      defaultText = lib.literalMD "true";
+    };
 
     idleUnloadSeconds = lib.mkOption {
       type = lib.types.nullOr lib.types.ints.positive;
@@ -226,6 +250,19 @@ in
       '';
     };
 
+    modelVariant = lib.mkOption {
+      type = lib.types.enum (builtins.attrNames modelVariants);
+      default = "unbound";
+      example = "swift";
+      description = lib.mdDoc ''
+        Which model variant to serve and fetch: a key of the module's `models`
+        attrset (see ./model-manifest.nix). Every variant is the same
+        Qwen4-35B-A3B shape at RCO-IQ3_XXS; the variant picks the trunk GGUF,
+        the expert-index pack, the MTP runtime and the vision encoder, and the
+        fetch script downloads that variant's pins.
+      '';
+    };
+
     enginePackage = lib.mkOption {
       type = lib.types.package;
       default = engines.${cfg.engineVariant};
@@ -238,9 +275,9 @@ in
 
     visionPackage = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ./vision.nix { inherit strataSrc; };
-      defaultText = lib.literalExpression "pkgs.callPackage ./vision.nix { }";
-      description = lib.mdDoc "The CPU picture reader {option}`vision` runs.";
+      default = pkgs.callPackage ./vision.nix { strataEngine = cfg.enginePackage; };
+      defaultText = lib.literalExpression "pkgs.callPackage ./vision.nix { strataEngine = cfg.enginePackage; }";
+      description = lib.mdDoc "The CPU picture reader {option}`vision` runs, built from the tree {option}`enginePackage` pins.";
     };
 
     host = lib.mkOption {
@@ -269,13 +306,19 @@ in
     modelName = lib.mkOption {
       type = lib.types.str;
       example = "qwen4-35b-a3b-gsq-rco-iq3_xxs";
-      description = lib.mdDoc "The model id the API reports.";
+      description = lib.mdDoc ''
+        The model id the API reports. Defaults to the selected
+        {option}`modelVariant`'s manifest name.
+      '';
     };
 
     tokenizer = lib.mkOption {
       type = lib.types.str;
       example = "/var/lib/strata/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs/tokenizer";
-      description = lib.mdDoc "The pack's tokenizer directory.";
+      description = lib.mdDoc ''
+        The pack's tokenizer directory. Defaults to the selected variant's
+        manifest pack directory.
+      '';
     };
 
     args = lib.mkOption {
@@ -285,7 +328,13 @@ in
         "--expert-cache"
         "auto"
       ];
-      description = lib.mdDoc "Engine arguments (`strata --help`, or the run config of `strata launch`).";
+      description = lib.mdDoc ''
+        The host's engine arguments (`strata --help`, or the run config of
+        `strata launch`). The module prepends the selected variant's manifest
+        path arguments (`--pack`, `--native`, `--native-dense-gguf`,
+        `--ple-gguf`, `--expert-profile`, `--mtp`) and appends
+        `--max-context` from {option}`maxContext`.
+      '';
     };
 
     maxContext = lib.mkOption {
@@ -303,8 +352,9 @@ in
       default = null;
       example = "qwen4exp_q4_lite";
       description = lib.mdDoc ''
-        The model shape the server's engine-argument path picks. Set for the
-        Qwen4-35B-A3B packs; leave unset for the rest.
+        The model shape the server's engine-argument path picks. Defaults to
+        the selected variant's manifest arch (the Qwen4 packs carry one);
+        null for the rest.
       '';
     };
 
@@ -320,13 +370,12 @@ in
       default = null;
       description = lib.mdDoc ''
         Which drafter guesses tokens ahead. Unset leaves the choice to the
-        server. With `mtp`, the `--mtp` path and `--spec` belong in {option}`args`.
-        With `dflash2` the server rewrites the engine arguments itself at every
-        start (window, confidence and the block-input tap included) and reads the
-        pack from the state directory's `dflash2/` — the folder it derives from
-        {option}`args`' `--pack`; {option}`modelFetch` builds it from the pinned
-        RadixArk weights when the manifest carries one. Keeping `--mtp` in
-        `args` beside it leaves the MTP as the fallback when the pack is missing.
+        server. With `mtp`, the engine's `--mtp` path comes from the selected
+        variant's manifest and `--spec` belongs in {option}`args`. With
+        `dflash2` the server rewrites the engine arguments itself at every
+        start (window, confidence and the block-input tap included) and reads
+        the pack from the state directory's `dflash2/` — the folder it derives
+        from the manifest's `--pack`.
       '';
     };
 
@@ -416,10 +465,10 @@ in
           The script {option}`enable` installs as a one-shot service. It reads
           the pins of ./model-manifest.nix, downloads every file it is missing
           and checks its sha256, then runs Strata's preparation tools to build
-          the trunk view, the expert-index pack, the MTP runtime, the DFlash2
-          drafter pack and the expert profile, and applies the chat-template
-          loop guard to the pack's tokenizer template. Re-running is safe:
-          anything that already verifies is skipped.
+          the trunk view, the expert-index pack, the MTP runtime and the expert
+          profile, and places the guarded chat template on the pack's tokenizer
+          template. Re-running is safe: anything that already verifies is
+          skipped.
         '';
       };
     };
@@ -427,6 +476,14 @@ in
 
   config = lib.mkIf cfg.enable {
     custom.strata.engineSettings = engineSettings;
+
+    # The selected variant's manifest fixes these; a host only overrides what
+    # it wants to differ.
+    custom.strata.modelName = lib.mkDefault selectedModel.model.name;
+    custom.strata.tokenizer = lib.mkDefault "${stateDir}/${selectedModel.model.packDir}/tokenizer";
+    custom.strata.arch = lib.mkDefault selectedModel.model.arch;
+    custom.strata.vision.mmproj = lib.mkDefault "${modelDir}/${selectedModel.model.mmprojFile}";
+    custom.strata.vision.model = lib.mkDefault "${modelDir}/${selectedModel.model.trunk40File}";
 
     # The `strata` command (the Terminal CLI), next to the service that runs
     # `strata serve`: launch, monitor, fetch and friends are usable by hand.

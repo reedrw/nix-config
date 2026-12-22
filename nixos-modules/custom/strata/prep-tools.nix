@@ -9,9 +9,6 @@
 #   strata-qwen4-mtp-rt   tools/qwen4_mtp_rt.py — the MTP drafter runtime, from
 #                         the blk.40 draft layer inside a GSQ-RCO shard 1
 #                         (--experts native)
-#   strata-dflash2-pack   tools/dflash2_pack.py — the DFlash2 drafter pack from the
-#                         RadixArk safetensors (--q4_0, or --convert-selector on a
-#                         finished Q4_0 pack: its bf16 selector codebooks become Q4_0)
 #   strata-write-profile  the uniform expert profile qwen4_family generates
 #                         (tools/make_profile.py is hard-wired to 48 layers, so
 #                         Qwen4's 40-layer profile comes from write_uniform_profile)
@@ -21,16 +18,9 @@
   makeWrapper,
   python3,
   strataSrc,
+  version,
 }:
 let
-  # Read from the code, so the package and the tools cannot disagree.
-  version =
-    let
-      line = lib.findFirst (l: lib.hasPrefix "PRODUCT_VERSION" l) "PRODUCT_VERSION = \"0.0.0\""
-        (lib.splitString "\n" (builtins.readFile "${strataSrc}/terminal/strata_cli/__init__.py"));
-    in
-    builtins.elemAt (lib.splitString "\"" line) 1;
-
   python = python3.withPackages (
     ps: with ps; [
       numpy
@@ -53,10 +43,6 @@ let
       name = "strata-qwen4-mtp-rt";
       script = "qwen4_mtp_rt.py";
     }
-    {
-      name = "strata-dflash2-pack";
-      script = "dflash2_pack.py";
-    }
   ];
 in
 stdenvNoCC.mkDerivation {
@@ -71,7 +57,6 @@ stdenvNoCC.mkDerivation {
   nativeBuildInputs = [ makeWrapper ];
 
   installPhase = ''
-    runHook preInstall
     mkdir -p $out/bin $out/lib
 
     ${lib.concatMapStringsSep "\n" (t: ''
@@ -104,8 +89,6 @@ stdenvNoCC.mkDerivation {
     # of VRAM and answers English/code 1-2% faster.
     mkdir -p $out/share/strata/data
     cp ${strataSrc}/terminal/data/draft_vocab*.bin $out/share/strata/data/
-
-    runHook postInstall
   '';
 
   meta = {

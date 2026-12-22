@@ -25,13 +25,15 @@
 }:
 let
   # The engine's own version, read from the source so the package and the
-  # binary cannot disagree.
+  # binary cannot disagree. The stack's GPU-side packages (the engine itself,
+  # the vision reader, the prep tools) take theirs from this derivation; the
+  # Terminal derives its own from the Terminal source.
   version =
     let
       line = lib.findFirst (l: lib.hasPrefix "project(strata VERSION" l) "project(strata VERSION 0.0.0"
         (lib.splitString "\n" (builtins.readFile "${strataSrc}/engine/CMakeLists.txt"));
     in
-    builtins.elemAt (lib.splitString " " line) 2;
+    lib.head (builtins.match ''project\(strata VERSION ([^ ]*).*'' line);
 in
 stdenv.mkDerivation {
   pname = "strata-engine";
@@ -77,9 +79,7 @@ stdenv.mkDerivation {
   ninjaFlags = [ "strata" ];
 
   installPhase = ''
-    runHook preInstall
     install -Dm755 strata $out/bin/strata
-    runHook postInstall
   '';
 
   meta = {
