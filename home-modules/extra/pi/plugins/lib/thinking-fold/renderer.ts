@@ -435,6 +435,13 @@ class RenderedThinkingSection implements Component {
   private fullLines: string[] = [];
   private preparedWidth?: number;
   private labelText?: string;
+  // linkWrap is the expensive half of this component (it scans each line for
+  // ANSI/URLs) and pi renders a row more than once per frame: every frame
+  // re-runs the whole transcript's layout, so an expanded long section
+  // re-linked every line on each repaint. Cache the clickable lines per
+  // width; invalidate() and any Markdown re-render drop it (same pattern as
+  // the lib's ClickToggle).
+  private cache?: { width: number; lines: string[] };
 
   constructor(
     private readonly content: Markdown,
@@ -458,25 +465,32 @@ class RenderedThinkingSection implements Component {
     // before keeping it (and before wrapping it with tree prefixes).
     this.fullLines = [...this.content.render(width - this.context.prefixWidth)];
     this.preparedWidth = width;
+    this.cache = undefined;
   }
 
   render(width: number): string[] {
     this.context.prepare(width);
-    const contentLines =
-      this.context.behavior === "collapse"
-        ? []
-        : this.context.behavior === "preview"
-          ? this.fullLines.slice(-this.context.previewLines)
-          : this.fullLines;
-    const prefixed = this.context.contentPrefix
-      ? contentLines.map((line) => this.context.contentPrefix + line)
-      : contentLines;
-    // Click-to-collapse on the body: per-line linkWrap keeps OSC 8 state
-    // well-defined regardless of Markdown internals; blank lines stay bare.
-    const tree = this.context.toggleUrl ? customUiTree() : undefined;
-    const clickable = tree
-      ? prefixed.map((line) => (line.trim() ? tree.linkWrap(line, this.context.toggleUrl) : line))
-      : prefixed;
+    let clickable: string[];
+    if (this.cache?.width === width) {
+      clickable = this.cache.lines;
+    } else {
+      const contentLines =
+        this.context.behavior === "collapse"
+          ? []
+          : this.context.behavior === "preview"
+            ? this.fullLines.slice(-this.context.previewLines)
+            : this.fullLines;
+      const prefixed = this.context.contentPrefix
+        ? contentLines.map((line) => this.context.contentPrefix + line)
+        : contentLines;
+      // Click-to-collapse on the body: per-line linkWrap keeps OSC 8 state
+      // well-defined regardless of Markdown internals; blank lines stay bare.
+      const tree = this.context.toggleUrl ? customUiTree() : undefined;
+      clickable = tree
+        ? prefixed.map((line) => (line.trim() ? tree.linkWrap(line, this.context.toggleUrl) : line))
+        : prefixed;
+      this.cache = { width, lines: clickable };
+    }
     if (!this.label) return this.context.trailingBlank ? [...clickable, ""] : clickable;
 
     // labelFor consults live lib state (tree channel, anim clock) — a throw
@@ -506,6 +520,7 @@ class RenderedThinkingSection implements Component {
     this.content.invalidate();
     this.label?.invalidate();
     this.preparedWidth = undefined;
+    this.cache = undefined;
     this.context.invalidate();
   }
 }
@@ -552,9 +567,25 @@ function sourceOf(message: AssistantMessage): AssistantMessage {
   );
 }
 
+/** Keep a bounded tail of the block: the last `previewLines * 4` (min 48)
+ * paragraphs, and — because a single giant paragraph can't be cut by
+ * paragraphs — the last that many paragraphs' worth of LINES as a fallback.
+ * The kept tail always covers the preview slice (each kept line renders >= 1
+ * line, so the tail wraps to >= 4x previewLines lines) without parsing the
+ * whole block. */
+function truncatePreviewText(text: string, previewLines: number): string {
+  const keep = Math.max(previewLines * 4, 48);
+  const paras = text.split("\n\n");
+  let out = paras.length > keep ? paras.slice(-keep).join("\n\n") : text;
+  const lines = out.split("\n");
+  if (lines.length > keep) out = lines.slice(-keep).join("\n");
+  return out;
+}
+
 function createMarkedThinkingMessage(
   message: AssistantMessage,
   behavior: EffectiveThinkingDisplayBehavior,
+  previewLines?: number,
 ): MarkedThinkingMessage | undefined {
   const runs = collectThinkingRuns(message);
   const firstRun = runs[0];
@@ -582,7 +613,16 @@ function createMarkedThinkingMessage(
     markRun(firstRun, 0, true);
   } else if (behavior === "preview") {
     for (const run of runs) clearRun(run);
-    runs.forEach((run, runIndex) => {
+    // Streaming re-renders this block every 80ms tick, and each rebuild
+    // re-parses the whole Markdown body — O(block size) per tick, quadratic
+    // over a long stream. The preview only ever shows the LAST previewLines
+    // lines, so keep a bounded tail of paragraphs instead: the visible slice
+    // is unchanged (the kept tail wraps to >= 4x previewLines lines, always
+    // covering the slice), while the parse cost stays constant in block size.
+    const kept = runs.map((run) =>
+      previewLines ? { ...run, text: truncatePreviewText(run.text, previewLines) } : run,
+    );
+    kept.forEach((run, runIndex) => {
       if (runIndex === 0 || run.text) markRun(run, runIndex, runIndex === 0);
     });
   } else {
@@ -901,7 +941,7 @@ function rebuild(
     // a surviving override makes pi emit hidden Text instead of the
     // marker-bearing Markdown, defeating detection.
     internals.thinkingVisibilityOverrides?.clear();
-    const marked = createMarkedThinkingMessage(message, behavior);
+    const marked = createMarkedThinkingMessage(message, behavior, record.options.previewLines);
     if (!marked) {
       state.renderedMessage = message;
       nativeUpdate(record, component, state, message);

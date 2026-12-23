@@ -1113,6 +1113,13 @@ function installCompactBashCommands(getTheme: () => Theme | undefined): void {
 	}
 
 	const originalRender = proto.render as unknown as (this: Container, width: number) => string[];
+	// The post-process below is O(lines) of regex work and runs on EVERY frame
+	// (pi renders every component per frame) — a long bash output re-scanned
+	// every line every frame. pi's Container.render returns the SAME array when
+	// nothing changed, so cache the processed lines keyed by width + input
+	// identity + theme; any change (streamed output, resize, /theme) misses and
+	// recomputes.
+	const postCache = new WeakMap<object, { width: number; input: string[]; theme: unknown; lines: string[] }>();
 	proto.render = function (this: Container, width: number) {
 		const fallback = () => originalRender.call(this, width);
 		try {
@@ -1124,6 +1131,10 @@ function installCompactBashCommands(getTheme: () => Theme | undefined): void {
 			const rendered = fallback();
 			if (!Array.isArray(rendered) || rendered.length === 0) return rendered;
 			const theme = getTheme();
+			const cached = postCache.get(this);
+			if (cached && cached.width === width && cached.input === rendered && cached.theme === theme) {
+				return cached.lines;
+			}
 			// Yellow rail: under the stylix-generated theme (pi/default.nix)
 			// `warning` maps to base0A, the scheme's yellow — kept distinct from
 			// the blue accent rail of user messages. Follows /theme switches.
@@ -1147,7 +1158,7 @@ function installCompactBashCommands(getTheme: () => Theme | undefined): void {
 				rows.push(line);
 			}
 			if (rows.length > 0 && !isBlank(rows[rows.length - 1])) rows.push("");
-			return rows.map((line) => {
+			const lines = rows.map((line) => {
 				// Text children render with paddingX = 1; the rail provides
 				// the indent, so drop the leading pad space.
 				const body = line.replace(/^ /, "");
@@ -1155,6 +1166,8 @@ function installCompactBashCommands(getTheme: () => Theme | undefined): void {
 				const pad = " ".repeat(Math.max(0, width - visibleWidth(content)));
 				return bg + content + pad + "\x1b[0m";
 			});
+			postCache.set(this, { width, input: rendered, theme, lines });
+			return lines;
 		} catch {
 			return fallback();
 		}
