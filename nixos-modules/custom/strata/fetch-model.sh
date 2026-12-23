@@ -3,8 +3,7 @@
 # directory. The manifest is the one {option}`custom.strata.modelVariant`
 # picks (model-manifest.nix); the module merges it with the shared downloads.
 # Loaded by custom.strata.modelFetch.package (writeShellApplication), which
-# prepends the exports for STRATA_MODEL_MANIFEST, STRATA_MODEL_TARGET and
-# STRATA_CHAT_TEMPLATE.
+# prepends the exports for STRATA_MODEL_MANIFEST and STRATA_MODEL_TARGET.
 #
 # Everything is pinned: each download is checked against the manifest's sha256
 # and size, and the derived files are built by Strata's own preparation tools
@@ -146,23 +145,9 @@ else
   ok_file "$pack/tokenizer/vocab.json" || die "pack: no tokenizer built"
 fi
 
-# --- derived: the chat-template loop guard ----------------------------------
-
-# The tokenizer template iq_pack exports is the stock Qwen4 template; the
-# guard is the v2 rule already baked into the template the looping-fix repo
-# ships (STRATA_CHAT_TEMPLATE), which Strata's packs have run since
-# 2026-12-12. Place it over the pack's template instead of patching it:
-# idempotent — skip if the template already carries the guard.
-tpl="$pack/tokenizer/chat_template.jinja"
-if [ ! -f "$tpl" ]; then
-  die "chat template: $tpl is missing (the pack's tokenizer step should have built it)"
-elif grep -q "guard_thinking" "$tpl"; then
-  log "chat template: loop guard v2 already present"
-else
-  log "chat template: placing the loop guard v2 template"
-  install -m644 "${STRATA_CHAT_TEMPLATE:?STRATA_CHAT_TEMPLATE is not set}" "$tpl"
-  log "chat template: guarded"
-fi
+# The chat template is not placed here: the service reads the guarded
+# template straight from the store path via the profile's chat_template key
+# (see default.nix), so a bump of the looping-fix rev needs no fetch run.
 
 # --- derived: the MTP drafter runtime (the in-file blk.40 draft layer) -------
 

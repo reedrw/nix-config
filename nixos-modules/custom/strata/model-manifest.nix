@@ -48,7 +48,12 @@
 # trunk40Size per variant is the split tool's output size for that variant's
 # shard 1, produced by running the pinned qwen4_split_gguf.py against the
 # pinned shard. The script dies if a re-split does not reproduce the pin.
-{
+#
+# Each variant also declares its chat template: the loop guard is made for the
+# whole Qwen4-35B-A3B family, so every variant built from a Qwen4 trunk carries
+# the guarded template; a variant from a different model would declare its own
+# (or none, falling back to the pack's template).
+{ loopingFixSrc }: {
   unbound = {
     model = {
       # The model id the API reports ({option}`custom.strata.modelName`).
@@ -86,6 +91,8 @@
       # layer (see the header comment), so there is nothing for llama-quantize
       # to fix and the trunk view comes from shard 1 directly.
     };
+
+    chatTemplate = "${loopingFixSrc}/templates/qwen4-chat-template.loopguard-v2.jinja";
 
     files = [
       {
@@ -129,6 +136,8 @@
       profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
     };
 
+    chatTemplate = "${loopingFixSrc}/templates/qwen4-chat-template.loopguard-v2.jinja";
+
     files = [
       {
         id = "trunkShard1";
@@ -171,6 +180,8 @@
       profileSize = 81944;
       profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
     };
+
+    chatTemplate = "${loopingFixSrc}/templates/qwen4-chat-template.loopguard-v2.jinja";
 
     files = [
       {

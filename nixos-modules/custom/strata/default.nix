@@ -83,7 +83,7 @@ let
   # variant, plus `shared` (the downloads every variant reuses). The selected
   # entry's `model` block and `files` are merged with `shared` into the manifest
   # {option}`modelFetch.package` downloads from (see ./model-manifest.nix).
-  models = import ./model-manifest.nix;
+  models = import ./model-manifest.nix { inherit loopingFixSrc; };
   modelVariants = lib.removeAttrs models [ "shared" ];
   selectedModel = models.${cfg.modelVariant};
   modelManifest = {
@@ -137,6 +137,10 @@ let
         # files; this is where it keeps them.
         cwd = "${cfg.package}/share/strata";
         inherit (cfg) tokenizer;
+        # The guarded chat template, read straight from the store path: the
+        # profile's chat_template key overrides the pack's template, so the
+        # fetch script does not have to place a copy in the pack.
+        chat_template = chatTemplate;
         model_name = cfg.modelName;
         # The model shape the server's engine-argument path picks (serve/
         # qwen4_kind.py); set for the Qwen4 packs, unset for the rest.
@@ -176,16 +180,15 @@ let
   modelManifestJson = pkgs.writeText "strata-model-manifest.json" (
     builtins.toJSON modelManifest
   );
-  # The guarded chat template: the stock Qwen4 template with the loop-guard v2
-  # rule baked in; fetch-model.sh places it over the stock template iq_pack
-  # exports from the GGUF, instead of patching that template itself.
-  chatTemplate = "${loopingFixSrc}/templates/qwen4-chat-template.loopguard-v2.jinja";
+  # The selected variant's guarded chat template, declared per variant in the
+  # manifest; the service reads it straight from the store path via the
+  # profile's chat_template key. A variant without one falls back to the pack's.
+  chatTemplate = selectedModel.chatTemplate or null;
   modelFetchScript =
     let
       header = ''
         export STRATA_MODEL_MANIFEST=${lib.escapeShellArg modelManifestJson}
         export STRATA_MODEL_TARGET="''${STRATA_MODEL_TARGET:-${stateDir}}"
-        export STRATA_CHAT_TEMPLATE=${lib.escapeShellArg chatTemplate}
       '';
     in
     pkgs.writeShellApplication {
@@ -467,9 +470,10 @@ in
           the pins of ./model-manifest.nix, downloads every file it is missing
           and checks its sha256, then runs Strata's preparation tools to build
           the trunk view, the expert-index pack, the MTP runtime and the expert
-          profile, and places the guarded chat template on the pack's tokenizer
-          template. Re-running is safe: anything that already verifies is
-          skipped.
+          profile. The chat template is not its concern: the service reads the
+          guarded template straight from the store path (the profile's
+          chat_template key). Re-running is safe: anything that already verifies
+          is skipped.
         '';
       };
     };
