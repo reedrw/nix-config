@@ -179,6 +179,39 @@ in
       " background instead of leaving it frozen at whatever it was on first load
       let g:gitgutter_set_sign_backgrounds = 1
 
+      " Reload buffers whose file changed on disk (e.g. an agent editing under
+      " us). Unmodified buffers update in real time; buffers with divergent
+      " local edits keep our version and get a W12 warning instead.
+      set autoread
+
+      function! s:CheckExternalChanges(...) abort
+        checktime
+        " also load files created after we started editing an empty buffer
+        let l:cur = bufnr('%')
+        for l:buf in range(1, bufnr('$'))
+          if !bufloaded(l:buf) || getbufvar(l:buf, '&modified')
+          \ || empty(bufname(l:buf))
+          \ || !filereadable(bufname(l:buf))
+          \ || getbufline(l:buf, 1, '$') != [""]
+          \ || getfsize(bufname(l:buf)) <= 0
+            continue
+          endif
+          execute 'buffer' l:buf
+          silent! edit!
+          execute 'buffer' l:cur
+        endfor
+      endfunction
+
+      augroup external_changes
+        autocmd!
+        autocmd FocusGained,BufEnter * call s:CheckExternalChanges()
+      augroup END
+
+      if exists('s:external_change_timer')
+        call timer_stop(s:external_change_timer)
+      endif
+      let s:external_change_timer = timer_start(500, function('s:CheckExternalChanges'), {'repeat': -1})
+
       " Yank to system clipboard
       if has('clipboard')
         set clipboard=unnamedplus
