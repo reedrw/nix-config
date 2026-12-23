@@ -24,3 +24,9 @@ instead. Keep only comments that explain non-obvious code — intent,
 constraints, or consequences the code cannot carry. Never treat comments as a
 work log: no narration of the change, no "fixed X by doing
 Y" history, no bylines. That belongs in the commit message.
+
+## Commits
+
+Before proposing a commit message, check the repo's conventions for commit
+messages — a commit skill, CONTRIBUTING, or recent `git log` — and follow them.
+Do not invent a format from scratch.
