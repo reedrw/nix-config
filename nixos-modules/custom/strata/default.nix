@@ -61,13 +61,13 @@ let
   # The upstream engine build. The fork below reuses it and only repoints the
   # source and adds its fork-specific patch; flags and deps are shared.
   strataEngine = pkgs.callPackage ./engine.nix { inherit strataSrc; };
-  prepTools = pkgs.callPackage ./prep-tools.nix { inherit strataSrc; version = strataEngine.version; };
+  prepTools = pkgs.callPackage ./prep-tools.nix { inherit strataSrc; inherit (strataEngine) version; };
 
   # The engine packages, keyed by the sources-flake input they build from;
   # {option}`engineVariant` picks one. The fork overrideAttrs the upstream build.
   engines = {
     strata = strataEngine;
-    NoTensorStrata = strataEngine.overrideAttrs (prev: {
+    NoTensorStrata = strataEngine.overrideAttrs (_: {
       src = sources.inputs.NoTensorStrata;
       version = strataVersion sources.inputs.NoTensorStrata;
       # hc-persist-capture.patch: the fork's STRATA_HC_PERSIST=1 default has
@@ -86,7 +86,7 @@ let
   modelVariants = lib.removeAttrs models [ "shared" ];
   selectedModel = models.${cfg.modelVariant};
   modelManifest = {
-    model = selectedModel.model;
+    inherit (selectedModel) model;
     files = models.shared.files ++ selectedModel.files;
   };
 
@@ -475,15 +475,19 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    custom.strata.engineSettings = engineSettings;
+    custom = {
+      strata = {
+        inherit engineSettings;
 
-    # The selected variant's manifest fixes these; a host only overrides what
-    # it wants to differ.
-    custom.strata.modelName = lib.mkDefault selectedModel.model.name;
-    custom.strata.tokenizer = lib.mkDefault "${stateDir}/${selectedModel.model.packDir}/tokenizer";
-    custom.strata.arch = lib.mkDefault selectedModel.model.arch;
-    custom.strata.vision.mmproj = lib.mkDefault "${modelDir}/${selectedModel.model.mmprojFile}";
-    custom.strata.vision.model = lib.mkDefault "${modelDir}/${selectedModel.model.trunk40File}";
+        # The selected variant's manifest fixes these; a host only overrides what
+        # it wants to differ.
+        modelName = lib.mkDefault selectedModel.model.name;
+        tokenizer = lib.mkDefault "${stateDir}/${selectedModel.model.packDir}/tokenizer";
+        arch = lib.mkDefault selectedModel.model.arch;
+        vision.mmproj = lib.mkDefault "${modelDir}/${selectedModel.model.mmprojFile}";
+        vision.model = lib.mkDefault "${modelDir}/${selectedModel.model.trunk40File}";
+      };
+    };
 
     # The `strata` command (the Terminal CLI), next to the service that runs
     # `strata serve`: launch, monitor, fetch and friends are usable by hand.
