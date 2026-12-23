@@ -9,7 +9,7 @@
       flake = false;
     };
     loopingFix = {
-      url = "github:clothespin/qwen4-35b-a3b-looping-fix/3d167ef4b6fd7b72064fce85e52a9e658cfee0ad";
+      url = "github:clothespin/qwen4-35b-a3b-looping-fix";
       flake = false;
     };
   };

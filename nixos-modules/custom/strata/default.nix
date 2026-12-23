@@ -43,8 +43,9 @@
 }:
 let
   cfg = config.custom.strata;
-  # The local sources/ flake (importFlake style), pinned to the revs the trial
-  # ran: `strata` is upstream, `NoTensorStrata` the RDNA2-tuned fork.
+  # The local sources/ flake (importFlake style). `strata` and `NoTensorStrata`
+  # are pinned to the revs the trial ran; `loopingFix` tracks main and rolls via
+  # update-sources.sh (picked up by update-all).
   sources = util.importFlake ./sources;
   strataSrc = sources.inputs.strata;
   loopingFixSrc = sources.inputs.loopingFix;

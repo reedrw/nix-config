@@ -20,17 +20,16 @@
     "loopingFix": {
       "flake": false,
       "locked": {
-        "lastModified": 1797813411,
-        "narHash": "sha256-GkUPIGsgXhw53ThjnrjwTVRCIb35gQDnrtP70mIdcc0=",
+        "lastModified": 1797993409,
+        "narHash": "sha256-rdPHTKusPwXa8+T4rvddFJpE6VF5DelGxFMv2EJ6+Uo=",
         "owner": "clothespin",
         "repo": "qwen4-35b-a3b-looping-fix",
-        "rev": "3d167ef4b6fd7b72064fce85e52a9e658cfee0ad",
+        "rev": "c4e9bb572f6db7d9e4b12098cb740ac1066a0fd5",
         "type": "github"
       },
       "original": {
         "owner": "clothespin",
         "repo": "qwen4-35b-a3b-looping-fix",
-        "rev": "3d167ef4b6fd7b72064fce85e52a9e658cfee0ad",
         "type": "github"
       }
     },
