@@ -1102,7 +1102,7 @@ function installCompactBashCommands(getTheme: () => Theme | undefined): void {
 		let frame = 0;
 		loader.messageColorFn = (msg) => {
 			const cut = msg.indexOf(" (");
-			const head = cut === -1 ? msg : msg.slice(0, cut);
+			const head = (cut === -1 ? msg : msg.slice(0, cut)).replace("Running...", "Running…");
 			const tail = cut === -1 ? "" : msg.slice(cut);
 			const theme = getTheme();
 			return (
