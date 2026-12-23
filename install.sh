@@ -82,15 +82,24 @@ main(){
       else
         output="$2"
       fi
-      if grep -q "@" <<< "$output"; then
-        "${nixCommand[@]}" build "${logFormat[@]}" "$flake#homeConfigurations.$output.activationPackage" "${@:3}"
-      elif grep -q "nixos-vm" <<< "$output"; then
-        "${nixCommand[@]}" build "${logFormat[@]}" "$flake#nixosConfigurations.$output.config.system.build.vm" "${@:3}"
-      elif grep -q "nixos-iso" <<< "$output"; then
-        "${nixCommand[@]}" build "${logFormat[@]}" "$flake#nixosConfigurations.$output.config.system.build.isoImage" "${@:3}"
-      else
-        "${nixCommand[@]}" build "${logFormat[@]}" "$flake#nixosConfigurations.$output.config.system.build.toplevel" "${@:3}"
-      fi
+      case $output in
+        *@*)
+          "${nixCommand[@]}" build "${logFormat[@]}" "$flake#homeConfigurations.$output.activationPackage" "${@:3}"
+          ;;
+        pre-commit)
+          system="$(nix eval --impure --raw --expr 'builtins.currentSystem')"
+          "${nixCommand[@]}" build "${logFormat[@]}" "$flake#checks.${system}.pre-commit" "${@:3}"
+          ;;
+        nixos-vm)
+          "${nixCommand[@]}" build "${logFormat[@]}" "$flake#nixosConfigurations.$output.config.system.build.vm" "${@:3}"
+          ;;
+        nixos-iso)
+          "${nixCommand[@]}" build "${logFormat[@]}" "$flake#nixosConfigurations.$output.config.system.build.isoImage" "${@:3}"
+          ;;
+        *)
+          "${nixCommand[@]}" build "${logFormat[@]}" "$flake#nixosConfigurations.$output.config.system.build.toplevel" "${@:3}"
+          ;;
+      esac
       ;;
     --help|-h)
       helpMessage

@@ -28,6 +28,7 @@ jobs:
           - nixos-t400-no-home-manager
           - nixos-vm
           - nix-shell
+          - pre-commit
 
     runs-on: ubuntu-latest
     steps:
@@ -135,7 +136,8 @@ jobs:
       continue-on-error: true
       if: ${{ github.event_name == 'pull_request'
         && github.head_ref == 'update-dependencies'
-        && matrix.output != 'nix-shell' }}
+        && matrix.output != 'nix-shell'
+        && matrix.output != 'pre-commit' }}
       run: |
         ./install.sh -v --build ${{ matrix.output }} -o result-new
         git checkout "$(git rev-parse @~)"

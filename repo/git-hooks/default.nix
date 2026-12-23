@@ -4,7 +4,11 @@
   pre-commit.settings = {
     hooks = {
       trim-trailing-whitespace.enable = true;
-      shellcheck.enable = true;
+      shellcheck = {
+        enable = true;
+        args = [ "--exclude=SC1008" ];
+        excludes = [ "\\.zsh$" ];
+      };
       statix.enable = true;
       deadnix.enable = true;
       no-empty-module-arg = {
