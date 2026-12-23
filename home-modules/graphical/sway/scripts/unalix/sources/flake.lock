@@ -16,9 +16,43 @@
         "type": "github"
       }
     },
+    "ca-bundle": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796822316,
+        "narHash": "sha256-Fs7xshXGjeDHtAlNWNehfBo6x76JHZ8we/JfYAPmOP0=",
+        "ref": "refs/heads/master",
+        "rev": "d6e39fface9f90823ad6e0f236c6684280cc42b9",
+        "revCount": 78,
+        "type": "git",
+        "url": "https://github.com/bagder/ca-bundle"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://github.com/bagder/ca-bundle"
+      }
+    },
+    "clearurls-rules": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797868956,
+        "narHash": "sha256-aUNzKZhLlqETQSLwjO7DDuZ/ihRN82Mgpc7BWv2cNP4=",
+        "ref": "refs/heads/master",
+        "rev": "0024e1640fb7fe28be7309963685946e37e575dc",
+        "revCount": 251,
+        "type": "git",
+        "url": "https://gitlab.com/ClearURLs/rules"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.com/ClearURLs/rules"
+      }
+    },
     "root": {
       "inputs": {
-        "Unalix": "Unalix"
+        "Unalix": "Unalix",
+        "ca-bundle": "ca-bundle",
+        "clearurls-rules": "clearurls-rules"
       }
     }
   },
