@@ -43,6 +43,7 @@ in
       "desktop.system.minimize_to_tray" = "false";
       "desktop.appearance.follow_system" = "true";
       "desktop.appearance".reduced_motion = true;
+      "desktop.appearance".sync_reduced_motion = false;
 
       "libdiscord.user_settings.motion_overrides" = lib.fix (self: {
         gif_auto_play = true;
