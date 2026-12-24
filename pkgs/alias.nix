@@ -6,6 +6,10 @@ in
   # removed in 26.11; TODO: find replacement
   adbfs-rootless = pkgs.mv.version "adbfs-rootless" "0-unstable-2023-03-21";
 
+  # fuse2 and its fusermount helper were removed in 26.11; adbfs's libfuse2
+  # execs /run/wrappers/bin/fusermount
+  fuse2 = pkgs.mv.version "fuse" "2.9.9";
+
   # last gtk easyeffects version
   easyeffects = pkgs.mv.version "easyeffects" "7.2.5";
 

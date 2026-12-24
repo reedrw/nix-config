@@ -7,6 +7,15 @@
     pkgs.adbfs-rootless
   ];
 
+  # programs.fuse only wraps fuse3's fusermount3, but adbfs is linked against
+  # libfuse2, which execs fusermount from FUSERMOUNT_DIR (/run/wrappers/bin).
+  security.wrappers.fusermount = {
+    source = "${pkgs.fuse2}/bin/fusermount";
+    owner = "root";
+    group = "root";
+    setuid = true;
+  };
+
   systemd.tmpfiles.rules = [
     "d /run/media/android 0755 adb adb -"
   ];
@@ -18,7 +27,7 @@
   systemd.services.adbfs-mount = {
     description = "Mount Android device via adbfs";
     after = [ "adb-daemon.service" ];
-    path = with pkgs; [ adbfs-rootless android-tools ];
+    path = with pkgs; [ adbfs-rootless android-tools fuse2 ];
     serviceConfig = {
       Type = "simple";
       User = "adb";
