@@ -10,8 +10,8 @@
   ],
   "packages": {
     "@hono/node-server": {
-      "version": "2.1.13",
-      "hash": "sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw=="
+      "version": "2.2.0",
+      "hash": "sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g=="
     },
     "@js-temporal/polyfill": {
       "version": "0.5.1",
@@ -650,8 +650,8 @@
       ]
     },
     "hono": {
-      "version": "4.13.27",
-      "hash": "sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ=="
+      "version": "4.13.28",
+      "hash": "sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw=="
     },
     "html-escaper": {
       "version": "3.0.3",
@@ -699,8 +699,8 @@
       ]
     },
     "ip-address": {
-      "version": "10.7.7",
-      "hash": "sha512-He15rAs4jip5AEAz7XM9L+S6Y8LBMIDj6YewbYuJfmDnOCKWb+3TLOGnHFBTAIW7wpm5ohtZ+Xyo5PEaG+O2vQ=="
+      "version": "10.7.8",
+      "hash": "sha512-+8FnKCMojco38ZaIPeXH3tuGvPugGeu9qn3047/yst8m7wfd4B9H4rXTi9rD3hRTIQqYEj8EAea0MpBHR0m6Lg=="
     },
     "ipaddr.js": {
       "version": "1.9.1",
@@ -1042,8 +1042,8 @@
       "hash": "sha512-z23AYoTuQFCBrX4Sc6vH59YGsGifCi7tvicLml0U2LWpeNLILugcgIxhw+7ZkPgGyR4XjEC9RkTGloGDdAx0bA=="
     },
     "pi-subagents": {
-      "version": "0.90.0",
-      "hash": "sha512-C8fc4uXluFCiE9GhTlepSeYPOCZ44v4DfUMa8KTy7DS/6YKGay+ap96d7BzenlkUlM17dnlLUtbB5DlDJOMJ5Q==",
+      "version": "0.91.0",
+      "hash": "sha512-dLDCSAYWqO9kRz92hA1JFnj7cBA32PDg0Q9TrHSkrx7h/qT3aceG0bNQIMWm6oBSd8Ao7x/Oz1VKyBOzraw9wg==",
       "dependencies": [
         "@js-temporal/polyfill",
         "acorn",

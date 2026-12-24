@@ -88,11 +88,11 @@
     "zsh-simple-abbreviations": {
       "flake": false,
       "locked": {
-        "lastModified": 1797274200,
-        "narHash": "sha256-1zL6m1hjdRClexuJiH1MgqQTUY2HyPWLeSJE7OSXQxs=",
+        "lastModified": 1797822729,
+        "narHash": "sha256-DTfELZWtQIbe6m+Dp5NOG8ax5172A+Clu2rTKV/dd8U=",
         "owner": "DeveloperC286",
         "repo": "zsh-simple-abbreviations",
-        "rev": "90ea42c2384534a1f8de9e31c55727218712df93",
+        "rev": "f798552b50be5413e0452573de71b724593e066f",
         "type": "github"
       },
       "original": {
