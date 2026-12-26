@@ -2,13 +2,13 @@
 
 buildDotnetModule (self: {
   pname = "wheelwizard-unwrapped";
-  version = "2.6.16";
+  version = "2.6.17";
 
   src = fetchFromGitHub {
     owner = "TeamWheelWizard";
     repo = "WheelWizard";
     rev = "v${self.version}";
-    sha256 = "sha256-cih999OHR02jw12z1NmKxP9tvWpFT1H8fjuu6vowkdw=";
+    sha256 = "sha256-43S2yftAcjFAQaPZon+fUh130s/3HZS32DweADaporM=";
   };
 
   projectFile = "WheelWizard.sln";
