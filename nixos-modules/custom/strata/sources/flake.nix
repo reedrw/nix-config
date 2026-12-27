@@ -1,11 +1,11 @@
 {
   inputs = {
     strata = {
-      url = "github:Niko1221/Strata/eb6613fa60b2cf8ce565bd240950988ff67baf22";
+      url = "github:Niko1221/Strata/b931c30634583e5db46bb8ef95433b13d588c249";
       flake = false;
     };
     NoTensorStrata = {
-      url = "github:fgroo/NoTensorStrata/411d2de266b6dcbd1852c283618e2f470fd17661";
+      url = "github:fgroo/NoTensorStrata/8ecb60a546302d073be7fbe50e10ebc3e9cddf4a";
       flake = false;
     };
     loopingFix = {

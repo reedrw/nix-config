@@ -3,17 +3,17 @@
     "NoTensorStrata": {
       "flake": false,
       "locked": {
-        "lastModified": 1797657632,
-        "narHash": "sha256-86rVZgb1IrY01Jomb2lmPLshqHQm8stlfzpKkabas5w=",
+        "lastModified": 1798208971,
+        "narHash": "sha256-7EbhzbTZAhMzy8ZZnJLPMysKwDZFrocQL3VUCZTCAiM=",
         "owner": "fgroo",
         "repo": "NoTensorStrata",
-        "rev": "411d2de266b6dcbd1852c283618e2f470fd17661",
+        "rev": "8ecb60a546302d073be7fbe50e10ebc3e9cddf4a",
         "type": "github"
       },
       "original": {
         "owner": "fgroo",
         "repo": "NoTensorStrata",
-        "rev": "411d2de266b6dcbd1852c283618e2f470fd17661",
+        "rev": "8ecb60a546302d073be7fbe50e10ebc3e9cddf4a",
         "type": "github"
       }
     },
@@ -43,17 +43,17 @@
     "strata": {
       "flake": false,
       "locked": {
-        "lastModified": 1797551056,
-        "narHash": "sha256-cC878ToEK3OT/GKUtIyPCTGm3XXs7nq9c3FB3uxks8o=",
+        "lastModified": 1798052727,
+        "narHash": "sha256-CrFsUtgkAO+4nJaK8qmbHR/BJwGeBe1PYmaVI3nG9Dg=",
         "owner": "Niko1221",
         "repo": "Strata",
-        "rev": "eb6613fa60b2cf8ce565bd240950988ff67baf22",
+        "rev": "b931c30634583e5db46bb8ef95433b13d588c249",
         "type": "github"
       },
       "original": {
         "owner": "Niko1221",
         "repo": "Strata",
-        "rev": "eb6613fa60b2cf8ce565bd240950988ff67baf22",
+        "rev": "b931c30634583e5db46bb8ef95433b13d588c249",
         "type": "github"
       }
     }

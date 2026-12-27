@@ -20,6 +20,7 @@
       "--ple-io" "direct"
       "--resident-budget-gib" "12"
       "--spec" "3"
+      "--pcie-frac" "0"
       "--vision"
       "--ram-keep-gib" "2"
       "--prompt-cache" "2"
@@ -60,6 +61,7 @@
       STRATA_EXPDEC_DR = "4";
       STRATA_EXPDEC_DRB = "0";
       STRATA_W32_FDOT2 = "1";
+      STRATA_VERIFY_DEVICE_HITS = "1";
       STRATA_RDNA_KQ_GFX1030 = "1";
       STRATA_MULTI_BLOCK_ARGMAX = "1";
       STRATA_ARGMAX_ROWS = "1";
