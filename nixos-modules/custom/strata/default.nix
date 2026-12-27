@@ -113,6 +113,27 @@ let
     "${modelDir}/${selectedModel.model.mtpRtDir}"
   ];
 
+  # The drafter's own arguments when drafting = "dflash2": the pack the server
+  # runs (--draft-model) and the window option taken out of the host's arguments.
+  # The server rewrites --spec at every start (the window it measures best for
+  # the card); a --spec left in the generated arguments would override it, so the
+  # host's --spec (tuned for the MTP drafter) is dropped here and the server's
+  # window applies. The block-input tap goes in as the run config's dflash2 block
+  # (the server reads it as --draft-tap); the MTP runtime above stays for the
+  # draft vocabulary the engine reads beside the pack.
+  withoutSpec =
+    args:
+    let
+      go = rest: if rest == [ ] then [ ] else if builtins.elemAt rest 0 == "--spec" then go (lib.drop 2 rest) else [ (builtins.elemAt rest 0) ] ++ go (lib.drop 1 rest);
+    in
+    go args;
+  dflash2On = cfg.drafting == "dflash2";
+  hostArgs = if dflash2On then withoutSpec cfg.args else cfg.args;
+  draftArgs = lib.optionals dflash2On [
+    "--draft-model"
+    "${stateDir}/${selectedModel.model.dflash2Pack}"
+  ];
+
   # The service's own directory: logs, learned profiles, XDG state. Created by
   # StateDirectory at first start; the model files below it are the user's.
   stateDir = "/var/lib/strata";
@@ -125,7 +146,7 @@ let
       _: v: v != null
     ) {
         exe = lib.getExe cfg.enginePackage;
-        args = modelArgs ++ cfg.args ++ [
+        args = modelArgs ++ hostArgs ++ draftArgs ++ [
           "--max-context"
           (toString cfg.maxContext)
         ];
@@ -149,6 +170,11 @@ let
         inherit (cfg) port host;
         backend = "hip";
         inherit (cfg) drafting;
+        # The DFlash2 drafter's tap: the pack reads the next layer's input after
+        # its hyper-connection mix and norm (the RadixArk/Qwen4 checkpoint's
+        # taps), not the layer output the pinned Flash-Next packs read. The
+        # server passes it on as the engine's --draft-tap.
+        dflash2 = if dflash2On then { tap = "block-input"; } else null;
         inherit (cfg) effort;
         inherit (cfg) thinking;
         # Which card the engine runs on, as `strata launch` records it. The

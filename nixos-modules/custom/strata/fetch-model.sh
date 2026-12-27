@@ -24,6 +24,9 @@
 #     expert-profile-40x256-q4_k_xl.bin                 profile       (derived, shared)
 #   <target>/packs/<variant pack>/                      expert-index pack (derived)
 #                         tokenizer/chat_template.jinja gets the loop guard (derived step)
+#   <target>/dflash2/dflash2-q4-q4.pack                 DFlash2 drafter pack (derived,
+#                         from the shared RadixArk checkpoint download; the service
+#                         names it with --draft-model when drafting = "dflash2")
 
 manifest="${STRATA_MODEL_MANIFEST:?STRATA_MODEL_MANIFEST is not set}"
 target="${STRATA_MODEL_TARGET:-/var/lib/strata}"
@@ -176,6 +179,22 @@ if [ -f "$vocab_src" ] && ! cmp -s "$vocab_src" "$mtp_rt/draft_vocab.bin"; then
   install -Dm644 "$vocab_src" "$mtp_rt/draft_vocab.bin"
 fi
 
+# --- derived: the DFlash2 drafter pack (the RadixArk checkpoint, packed Q4_0) ---
+
+# The drafter the service runs when drafting = "dflash2": the RadixArk
+# Qwen4-35B-A3B-Dflash2 checkpoint packed into the engine's runtime format.
+# The service names it with --draft-model (see default.nix) and reads the
+# block-input tap from the run config's dflash2 block; the MTP runtime above
+# stays for the draft vocabulary the engine reads beside it.
+dflash2_pack="$target/$(jq -r '.model.dflash2Pack' "$manifest")"
+if ok_file "$dflash2_pack"; then
+  log "dflash2 pack: already present"
+else
+  log "dflash2 pack: packing the drafter from the RadixArk checkpoint"
+  strata-dflash2-pack "$target/dflash2/DFlash2-HF/model.safetensors" "$target/dflash2/DFlash2-HF/config.json" "$dflash2_pack" --q4_0
+  ok_file "$dflash2_pack" || die "dflash2 pack: dflash2_pack produced no file"
+fi
+
 # --- derived: the uniform expert profile ------------------------------------
 
 if ok_sha "$profile" "$profile_sha"; then
@@ -189,6 +208,6 @@ fi
 # --- finish ------------------------------------------------------------------
 
 log "making the model files world-readable"
-chmod -R a+rX "$target/models" "$target/packs"
+chmod -R a+rX "$target/models" "$target/packs" "$target/dflash2"
 
 log "done — $target is ready; start the service with: systemctl start strata"

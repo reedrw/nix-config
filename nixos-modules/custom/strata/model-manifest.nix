@@ -100,6 +100,10 @@ in {
       profileExperts = 256;
       profileSize = 81944;
       profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
+      # The DFlash2 drafter pack the service names with --draft-model when
+      # drafting = "dflash2"; the fetch script builds it from the shared
+      # RadixArk checkpoint download (see shared.files).
+      dflash2Pack = "dflash2/dflash2-q4-q4.pack";
       # No align block: RCO-IQ3_XXS carries matched gate/up types on every
       # layer (see the header comment), so there is nothing for llama-quantize
       # to fix and the trunk view comes from shard 1 directly.
@@ -147,6 +151,7 @@ in {
       profileExperts = 256;
       profileSize = 81944;
       profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
+      dflash2Pack = "dflash2/dflash2-q4-q4.pack";
     };
 
     chatTemplate = sanitizedTemplate;
@@ -192,6 +197,7 @@ in {
       profileExperts = 256;
       profileSize = 81944;
       profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
+      dflash2Pack = "dflash2/dflash2-q4-q4.pack";
     };
 
     chatTemplate = sanitizedTemplate;
@@ -235,6 +241,29 @@ in {
         sha256 = "d40e5a44c5859d1a9c215c219feb1108d212898f8f3b74565703e3147d7bbf56";
         size = 21760423792;
         dest = "models/qwen4-35b-a3b/Qwen4-35B-A3B-PLE-Q8_0.gguf";
+      }
+      # The DFlash2 drafter: the RadixArk Qwen4-35B-A3B-Dflash2 checkpoint the
+      # fetch script packs into the engine's runtime format (dflash2_pack.py
+      # --q4_0) under the pack name every variant's model block declares. The
+      # service runs it when drafting = "dflash2" (--draft-model + the
+      # block-input tap); the other drafters never read these two files.
+      {
+        id = "dflash2Cfg";
+        repo = "RadixArk/Qwen4-35B-A3B-Dflash2";
+        rev = "162f0a55c9d0649a91eaf7d4514df15f6c5c95c8";
+        path = "config.json";
+        sha256 = "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f";
+        size = 2072;
+        dest = "dflash2/DFlash2-HF/config.json";
+      }
+      {
+        id = "dflash2Weights";
+        repo = "RadixArk/Qwen4-35B-A3B-Dflash2";
+        rev = "162f0a55c9d0649a91eaf7d4514df15f6c5c95c8";
+        path = "model.safetensors";
+        sha256 = "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d";
+        size = 790326352;
+        dest = "dflash2/DFlash2-HF/model.safetensors";
       }
     ];
   };

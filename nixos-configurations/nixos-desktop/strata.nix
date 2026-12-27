@@ -20,13 +20,14 @@
       "--ple-io" "direct"
       "--resident-budget-gib" "12"
       "--spec" "3"
+      "--draft-conf" "0.30"
       "--pcie-frac" "0"
       "--vision"
       "--ram-keep-gib" "2"
       "--prompt-cache" "2"
     ];
     maxContext = 524288;
-    drafting = "mtp";
+    drafting = "dflash2";
     effort = "high";
     thinking = "on";
     gpu = 0;
