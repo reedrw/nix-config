@@ -1,8 +1,8 @@
 # custom.strata: Strata's inference server as a systemd service. Strata runs
 # local models behind an OpenAI- and Anthropic-compatible API; this module
-# compiles the engine, the picture reader and the Terminal from Strata's source
-# (the flake input `strata`), so the whole stack is reproducible and survives
-# garbage collection.
+# compiles the engine, the picture reader and the Terminal from the same source
+# tree — the one {option}`engineVariant` selects — so the whole stack is
+# reproducible and survives garbage collection.
 #
 # ## Why the service does not hold the GPU at boot by default
 #
@@ -238,9 +238,11 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ./server.nix { inherit strataSrc; };
-      defaultText = lib.literalExpression "pkgs.callPackage ./server.nix { }";
-      description = lib.mdDoc "The Strata Terminal (`strata serve`); carries no engine of its own.";
+      # The Terminal builds from the tree the selected engine variant builds
+      # from, so the CLI and the engine are always the same source.
+      default = pkgs.callPackage ./server.nix { strataSrc = engines.${cfg.engineVariant}.src; };
+      defaultText = lib.literalExpression "pkgs.callPackage ./server.nix { strataSrc = engines.<engineVariant>.src; }";
+      description = lib.mdDoc "The Strata Terminal (`strata serve`), built from the {option}`engineVariant` tree; carries no engine of its own.";
     };
 
     engineVariant = lib.mkOption {
@@ -250,7 +252,8 @@ in
       description = lib.mdDoc ''
         Which engine variant to build: a key of the module's `engines`
         attrset. The default is the upstream `strata` build; override (e.g.
-        `NoTensorStrata`) to build a fork (see ./sources/flake.nix).
+        `NoTensorStrata`) to build a fork (see ./sources/flake.nix). The
+        Terminal ({option}`package`) builds from the same tree.
       '';
     };
 

@@ -1,6 +1,6 @@
 # Strata's Terminal: the `strata` command, which sets up a model, serves it and
-# watches it. The upstream flake's package shape against the pinned source and
-# this repo's nixpkgs.
+# watches it. The package shape against the pinned source (the selected engine
+# variant's tree) and this repo's nixpkgs.
 #
 # The service runs `strata serve --profile <config.json>`; the engine and the
 # picture reader come from the generated config, so this package carries no
