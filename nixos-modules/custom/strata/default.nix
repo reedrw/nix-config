@@ -83,7 +83,7 @@ let
   # variant, plus `shared` (the downloads every variant reuses). The selected
   # entry's `model` block and `files` are merged with `shared` into the manifest
   # {option}`modelFetch.package` downloads from (see ./model-manifest.nix).
-  models = import ./model-manifest.nix { inherit loopingFixSrc; };
+  models = import ./model-manifest.nix { inherit loopingFixSrc pkgs; };
   modelVariants = lib.removeAttrs models [ "shared" ];
   selectedModel = models.${cfg.modelVariant};
   modelManifest = {

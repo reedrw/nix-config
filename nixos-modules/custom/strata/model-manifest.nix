@@ -53,7 +53,20 @@
 # whole Qwen4-35B-A3B family, so every variant built from a Qwen4 trunk carries
 # the guarded template; a variant from a different model would declare its own
 # (or none, falling back to the pack's template).
-{ loopingFixSrc }: {
+{ loopingFixSrc, pkgs }:
+let
+  # Apply the tool-output sanitization patch to the upstream loopguard template.
+  # The patch wraps tool results in <untrusted_tool_output> tags and injects a
+  # policy into the system message. If the upstream template changes, the patch
+  # will fail, alerting us to the change.
+  sanitizedTemplate = pkgs.runCommand "qwen4-chat-template-sanitized.jinja" {
+    nativeBuildInputs = [ pkgs.patch ];
+  } ''
+    cp ${loopingFixSrc}/templates/qwen4-chat-template.loopguard-v2.jinja ./template.jinja
+    patch ./template.jinja ${./patches/sanitize-tool-output.patch}
+    mv ./template.jinja $out
+  '';
+in {
   unbound = {
     model = {
       # The model id the API reports ({option}`custom.strata.modelName`).
@@ -92,7 +105,7 @@
       # to fix and the trunk view comes from shard 1 directly.
     };
 
-    chatTemplate = "${loopingFixSrc}/templates/qwen4-chat-template.loopguard-v2.jinja";
+    chatTemplate = sanitizedTemplate;
 
     files = [
       {
@@ -136,7 +149,7 @@
       profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
     };
 
-    chatTemplate = "${loopingFixSrc}/templates/qwen4-chat-template.loopguard-v2.jinja";
+    chatTemplate = sanitizedTemplate;
 
     files = [
       {
@@ -181,7 +194,7 @@
       profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
     };
 
-    chatTemplate = "${loopingFixSrc}/templates/qwen4-chat-template.loopguard-v2.jinja";
+    chatTemplate = sanitizedTemplate;
 
     files = [
       {
