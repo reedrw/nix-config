@@ -20,6 +20,7 @@
       "--ple-io" "direct"
       "--resident-budget-gib" "12"
       "--draft-conf" "0.30"
+      "--lookup-max-t" "8"
       "--pcie-frac" "0"
       "--vision"
       "--ram-keep-gib" "2"
@@ -57,7 +58,7 @@
       MALLOC_TOP_PAD_ = "268435456";
       STRATA_L3_LOOKAHEAD = "0";
       STRATA_PREFILL_EQUAL = "0";
-      STRATA_SH_STREAM = "0";
+      STRATA_SH_STREAM = "1";
       STRATA_EXPDEC = "1";
       STRATA_EXPDEC_R = "1";
       STRATA_EXPDEC_MINB = "4";
@@ -67,6 +68,7 @@
       STRATA_W32_FDOT2 = "1";
       STRATA_VERIFY_DEVICE_HITS = "1";
       STRATA_RDNA_KQ_GFX1030 = "1";
+      STRATA_PROMPT_ATTN_RDNA2 = "1";
       STRATA_MULTI_BLOCK_ARGMAX = "1";
       STRATA_ARGMAX_ROWS = "1";
     };
