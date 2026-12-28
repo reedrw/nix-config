@@ -44,8 +44,8 @@
 let
   cfg = config.custom.strata;
   # The local sources/ flake (importFlake style). `strata` and `NoTensorStrata`
-  # are pinned to the revs the trial ran; `loopingFix` tracks main and rolls via
-  # update-sources.sh (picked up by update-all).
+  # are pinned to the revs the trial ran; `loopingFix` is pinned to the beta
+  # branch's v2.1.1 commit and does not roll with update-sources.sh.
   sources = util.importFlake ./sources;
   strataSrc = sources.inputs.strata;
   loopingFixSrc = sources.inputs.loopingFix;

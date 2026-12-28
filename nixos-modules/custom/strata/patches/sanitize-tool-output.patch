@@ -1,6 +1,6 @@
 --- a/qwen4-chat-template.loopguard-v2.jinja
 +++ b/qwen4-chat-template.loopguard-v2.jinja
-@@ -577,7 +577,7 @@
+@@ -579,7 +579,7 @@
  {%- for message in messages -%}
      {%- set role = 'system' if message.get('role') == 'developer' else message.get('role') -%}
      {%- if role in ('system', 'user') -%}
@@ -9,7 +9,8 @@
      {%- elif role == 'assistant' -%}
          {%- if not preserve_thinking and loop.index0 < ns.last_user -%}
              {%- set reasoning = '' -%}
-@@ -613,7 +613,7 @@
+@@ -620,7 +620,7 @@
+         {%- endgeneration -%}
          {{- '\n' -}}
      {%- elif role == 'tool' -%}
 -        {{- '<|im_start|>tool\n' + render_content(message.get('content')) + '\n<|im_end|>\n' -}}
