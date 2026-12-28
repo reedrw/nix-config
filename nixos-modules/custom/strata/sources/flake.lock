@@ -17,6 +17,23 @@
         "type": "github"
       }
     },
+    "gfx1031Fork": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798471486,
+        "narHash": "sha256-hQLJCC0pZYxgjW6Nu3JRHpPUHbZ9x/hwySIvborqIeM=",
+        "owner": "Kickskii",
+        "repo": "Strata-gfx1031-fork",
+        "rev": "42e8b41280aafc6976f1218a01303176905640b5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Kickskii",
+        "repo": "Strata-gfx1031-fork",
+        "rev": "42e8b41280aafc6976f1218a01303176905640b5",
+        "type": "github"
+      }
+    },
     "loopingFix": {
       "flake": false,
       "locked": {
@@ -36,6 +53,7 @@
     "root": {
       "inputs": {
         "NoTensorStrata": "NoTensorStrata",
+        "gfx1031Fork": "gfx1031Fork",
         "loopingFix": "loopingFix",
         "strata": "strata"
       }

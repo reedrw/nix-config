@@ -12,6 +12,10 @@
       url = "github:clothespin/qwen4-35b-a3b-looping-fix";
       flake = false;
     };
+    gfx1031Fork = {
+      url = "github:Kickskii/Strata-gfx1031-fork/42e8b41280aafc6976f1218a01303176905640b5";
+      flake = false;
+    };
   };
 
   outputs = _: { };

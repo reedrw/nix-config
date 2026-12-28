@@ -1,0 +1,14 @@
+--- a/strata_control/drafting.py
++++ b/strata_control/drafting.py
+@@ -2574,9 +2574,9 @@
+                 cfg["args"] = strip_draft_flags(args)
+                 reason = NOT_THIS_CARD if not arch_ok else NOT_SERVED if not engine_reads_qwen4_dflash2(engine) else NOT_HERE
+                 return Decision("dflash2", "mtp", reason)
+-        if backend not in ("cuda", "sycl") or form == FORM_NONE:   # the backends serve/qwen4_kind.py also allows: the SYCL engine runs the Qwen4 drafter
++        if backend not in ("cuda", "hip", "sycl") or form == FORM_NONE:   # the backends serve/qwen4_kind.py also allows: the SYCL engine runs the Qwen4 drafter
+             cfg["args"] = strip_draft_flags(args)
+-            return Decision("dflash2", "mtp", NOT_THIS_CARD if backend not in ("cuda", "sycl") else NOT_SERVED)
++            return Decision("dflash2", "mtp", NOT_THIS_CARD if backend not in ("cuda", "hip", "sycl") else NOT_SERVED)
+         pack = _flag_value(args, "--draft-model")
+         head = (cfg.get("env") or {}).get("STRATA_DF2_HEAD", os.getenv("STRATA_DF2_HEAD", ""))
+         vocab = None

@@ -62,9 +62,14 @@ stdenv.mkDerivation {
       ]);
   };
 
-  # Local patch: the `terminal` theme (the default) paints the views with the
-  # terminal's own ANSI palette instead of hardcoded hex pastels.
-  patches = [ ./patches/ansi-theme.patch ];
+  # Local patches: the `terminal` theme (the default) paints the views with the
+  # terminal's own ANSI palette instead of hardcoded hex pastels; the Qwen4
+  # DFlash2 gate keeps HIP next to CUDA and SYCL (the fork's engine runs the
+  # Qwen4 drafter on HIP, the upstream Terminal stopped offering it there).
+  patches = [
+    ./patches/ansi-theme.patch
+    ./patches/dflash2-hip.patch
+  ];
 
   nativeBuildInputs = [ makeWrapper ];
 

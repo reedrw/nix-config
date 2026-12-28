@@ -22,6 +22,8 @@
   strataSrc,
   gpuTargets ? [ "gfx1030" ],
   geometry ? "q4_lite",
+  portable ? true,
+  extraCmakeFlags ? [ ],
 }:
 let
   # The engine's own version, read from the source so the package and the
@@ -66,8 +68,9 @@ stdenv.mkDerivation {
     (lib.cmakeBool "STRATA_ENABLE_CUDA" false)
     (lib.cmakeBool "STRATA_ENABLE_SYCL" false)
     # The AVX2 release baseline, as Strata's release builds ship: no
-    # -march=native, the output runs on any AVX2 PC.
-    (lib.cmakeBool "STRATA_PORTABLE" true)
+    # -march=native, the output runs on any AVX2 PC. Forks that build native
+    # (their own recipe) pass portable = false.
+    (lib.cmakeBool "STRATA_PORTABLE" portable)
     (lib.cmakeBool "STRATA_BUILD_TESTS" false)
     (lib.cmakeFeature "STRATA_GEOMETRY" geometry)
     (lib.cmakeFeature "CMAKE_BUILD_TYPE" "Release")
@@ -75,7 +78,7 @@ stdenv.mkDerivation {
     # The HIP compiler comes from nixpkgs' ROCm (the same clr clang the trial's
     # engine build used); the host compiler stays stdenv's.
     (lib.cmakeFeature "CMAKE_HIP_COMPILER" "${rocmPackages.clr.hipClangPath}/clang++")
-  ];
+  ] ++ extraCmakeFlags;
   ninjaFlags = [ "strata" ];
 
   installPhase = ''

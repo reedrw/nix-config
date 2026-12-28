@@ -77,6 +77,22 @@ let
       # Fork-specific, so it lives here, not in engine.nix.
       patches = [ ./patches/hc-persist-capture.patch ];
     });
+    # Kickskii's gfx1031 fork of NoTensorStrata (engine 0.1.96): RDNA2 Wave32
+    # parity fixes over a much newer tree. Built with the fork's own q4_lite
+    # recipe (tools/build_gfx1030_engines.sh): the MMQ prompt library with the
+    # RDNA2 dot-z and vector-copy options, native build. The hc-persist capture
+    # patch is not needed: the fork's launch path has no host-side probe inside
+    # the capture.
+    gfx1031Fork = pkgs.callPackage ./engine.nix {
+      strataSrc = sources.inputs.gfx1031Fork;
+      portable = false;
+      extraCmakeFlags = [
+        (lib.cmakeBool "STRATA_PREFILL_MMQ" true)
+        (lib.cmakeBool "STRATA_MMQ_VEC_COPY" true)
+        (lib.cmakeBool "STRATA_MMQ_RDNA2_DOT_Z" true)
+        (lib.cmakeBool "STRATA_BUILD_INKLING" false)
+      ];
+    };
   };
 
   # The model manifests, keyed by {option}`modelVariant` — one entry per model
@@ -94,10 +110,21 @@ let
   # The paths the selected variant's manifest fixes, for the run config and
   # the option defaults the host does not have to spell out: the model
   # directory under the state dir, the shared PLE table's destination, and the
-  # engine arguments that name the variant's files (--pack, --native, …, --mtp).
+  # engine arguments that name the variant's files (--pack, --native, …).
   # {option}`args` carries the host's own arguments; the module prepends these.
+  # The MTP runtime is the run config's `qwen4_mtp` key, not an argument: the
+  # server writes --mtp <rt> --spec K --spec-min-p P from it at every start
+  # (an --mtp in args as well would be a second copy).
   modelDir = "${stateDir}/${selectedModel.model.dir}";
   pleFile = (lib.head (lib.filter (f: f.id == "pleQ8") modelManifest.files)).dest;
+  mtpRt = "${modelDir}/${selectedModel.model.mtpRtDir}";
+  # The expert-cache residency plan: the static seed the manifest fixes, or the
+  # learned profile the engine writes back (#477) once {option}`learnedProfile`
+  # names one. The engine exits 1 on an --expert-profile it cannot read, so the
+  # service seeds the learned file from the static one before the first start.
+  seedProfile = "${modelDir}/${selectedModel.model.profileFile}";
+  learnedOn = cfg.learnedProfile != null;
+  learnedPath = if learnedOn then toString cfg.learnedProfile else "";
   modelArgs = [
     "--pack"
     "${stateDir}/${selectedModel.model.packDir}"
@@ -108,9 +135,7 @@ let
     "--ple-gguf"
     "${stateDir}/${pleFile}"
     "--expert-profile"
-    "${modelDir}/${selectedModel.model.profileFile}"
-    "--mtp"
-    "${modelDir}/${selectedModel.model.mtpRtDir}"
+    (if learnedOn then learnedPath else seedProfile)
   ];
 
   # The drafter's own arguments when drafting = "dflash2": the pack the server
@@ -119,7 +144,7 @@ let
   # the card); a --spec left in the generated arguments would override it, so the
   # host's --spec (tuned for the MTP drafter) is dropped here and the server's
   # window applies. The block-input tap goes in as the run config's dflash2 block
-  # (the server reads it as --draft-tap); the MTP runtime above stays for the
+  # (the server reads it as --draft-tap); the MTP runtime key stays for the
   # draft vocabulary the engine reads beside the pack.
   withoutSpec =
     args:
@@ -133,6 +158,27 @@ let
     "--draft-model"
     "${stateDir}/${selectedModel.model.dflash2Pack}"
   ];
+  # The host's --draft-conf, moved to the run config's user_args: the server's
+  # DFlash2 path rebuilds the drafter flags and keeps only what user_args names,
+  # so a --draft-conf left in args would be dropped for the default.
+  draftConfOf =
+    args:
+    let
+      found = builtins.filter (i: i != null) (builtins.genList (i: if builtins.elemAt args i == "--draft-conf" then i else null) (builtins.length args));
+      idx = if found == [ ] then null else builtins.head found;
+    in
+    if idx == null then null else builtins.elemAt args (idx + 1);
+  draftConf = draftConfOf cfg.args;
+  # The learned residency plan: save what the adaptive tier counted into the
+  # learned file every minute, and read it back on the next start.
+  learnedArgs = lib.optionals learnedOn [
+    "--expert-profile-save"
+    learnedPath
+    "--expert-profile-save-every"
+    "1"
+  ];
+  mkdirBin = lib.getExe' pkgs.coreutils "mkdir";
+  cpBin = lib.getExe' pkgs.coreutils "cp";
 
   # The service's own directory: logs, learned profiles, XDG state. Created by
   # StateDirectory at first start; the model files below it are the user's.
@@ -146,9 +192,20 @@ let
       _: v: v != null
     ) {
         exe = lib.getExe cfg.enginePackage;
-        args = modelArgs ++ hostArgs ++ draftArgs ++ [
+        args = modelArgs ++ hostArgs ++ draftArgs ++ learnedArgs ++ [
           "--max-context"
           (toString cfg.maxContext)
+        ];
+        # The Qwen4 GGUF sidecar, as the run config names it (serve/qwen4_kind.py):
+        # the runtime path and its window; the server writes the engine's
+        # --mtp and --spec flags from these keys at every start.
+        qwen4_mtp = mtpRt;
+        qwen4_mtp_mode = "auto";
+        qwen4_mtp_spec = cfg.mtpSpec;
+        # The drafter's confidence, as the person's own option (see draftConf).
+        user_args = lib.optionals (dflash2On && draftConf != null) [
+          "--draft-conf"
+          draftConf
         ];
         # Server-side settings the engine binary knows nothing about: they
         # go in as config keys, not args (args are forwarded to the engine).
@@ -181,7 +238,12 @@ let
         # environment pins the same card for the ROCm runtime.
         inherit (cfg) gpu;
         gpus_asked = if cfg.gpu != null then true else null;
-        env = cfg.environment;
+        env = cfg.environment
+          // lib.optionalAttrs (builtins.pathExists "${cfg.package}/share/strata/tools/hip") {
+            # The Terminal tree carries the rocBLAS solution tables (tools/hip); the
+            # engine takes the one matching its own rocBLAS build.
+            STRATA_ROCBLAS_TUNING = "${cfg.package}/share/strata/tools/hip";
+          };
         vision =
           if cfg.vision.enable then
             {
@@ -365,8 +427,8 @@ in
         The host's engine arguments (`strata --help`, or the run config of
         `strata launch`). The module prepends the selected variant's manifest
         path arguments (`--pack`, `--native`, `--native-dense-gguf`,
-        `--ple-gguf`, `--expert-profile`, `--mtp`) and appends
-        `--max-context` from {option}`maxContext`.
+        `--ple-gguf`, `--expert-profile`) and appends `--max-context` from
+        {option}`maxContext`.
       '';
     };
 
@@ -403,12 +465,38 @@ in
       default = null;
       description = lib.mdDoc ''
         Which drafter guesses tokens ahead. Unset leaves the choice to the
-        server. With `mtp`, the engine's `--mtp` path comes from the selected
-        variant's manifest and `--spec` belongs in {option}`args`. With
+        server. With `mtp`, the sidecar comes from the selected variant's
+        manifest (`qwen4_mtp`) and the window from {option}`mtpSpec`. With
         `dflash2` the server rewrites the engine arguments itself at every
         start (window, confidence and the block-input tap included) and reads
         the pack from the state directory's `dflash2/` — the folder it derives
-        from the manifest's `--pack`.
+        from the manifest's `--pack`. The stock Terminal drops HIP for the
+        Qwen4 GGUF packs; the `dflash2-hip` patch in ./server.nix keeps it.
+      '';
+    };
+
+    mtpSpec = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 3;
+      example = 3;
+      description = lib.mdDoc ''
+        The MTP drafter's window (the run config's `qwen4_mtp_spec`): how
+        many tokens the engine guesses ahead. 3 on every card is the
+        Terminal's default.
+      '';
+    };
+
+    learnedProfile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      example = "/var/lib/strata/profiles/qwen4-35b-a3b.learned.bin";
+      description = lib.mdDoc ''
+        The expert-cache residency plan the engine learns (#477): with a path,
+        `--expert-profile` reads it and `--expert-profile-save` writes what the
+        adaptive tier counted into it every minute, so each start begins where
+        the last ended. The service seeds the file from the variant's static
+        profile before the first start (the engine exits 1 on an --expert-profile
+        it cannot read). Null keeps the static profile read-only.
       '';
     };
 
@@ -567,6 +655,13 @@ in
           "serve"
           "--profile"
           engineConfig
+        ];
+        # Seed the learned residency plan before the first start: the engine
+        # exits 1 on an --expert-profile it cannot read. cp -n keeps a learned
+        # file that already exists.
+        ExecStartPre = lib.optionals learnedOn [
+          (lib.escapeShellArgs [ mkdirBin "-p" "${builtins.dirOf learnedPath}" ])
+          (lib.escapeShellArgs [ cpBin "-n" seedProfile learnedPath ])
         ];
         DynamicUser = true;
         StateDirectory = [

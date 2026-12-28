@@ -8,7 +8,7 @@
     host = "0.0.0.0";
     openFirewall = true;
     modelFetch.enable = true;
-    engineVariant = "NoTensorStrata";
+    engineVariant = "gfx1031Fork";
     modelVariant = "unbound";
     args = [
       "--expert-cache" "auto"
@@ -19,22 +19,25 @@
       "--mmap-experts"
       "--ple-io" "direct"
       "--resident-budget-gib" "12"
-      "--spec" "3"
       "--draft-conf" "0.30"
       "--pcie-frac" "0"
       "--vision"
       "--ram-keep-gib" "2"
       "--prompt-cache" "2"
+      "--conversation-cache-mib" "2048"
+      "--conversation-cache-min-tokens" "1024"
+      "--conversation-cache-min-free-mib" "4096"
     ];
     maxContext = 524288;
     drafting = "dflash2";
+    mtpSpec = 3;
+    learnedProfile = "/var/lib/strata/profiles/qwen4-35b-a3b-unbound-rco-iq3_xxs.learned.bin";
     effort = "high";
     thinking = "on";
     gpu = 0;
     environment = {
       HIP_VISIBLE_DEVICES = "0";
       STRATA_RESIDENT_PIN = "0";
-      STRATA_GFX1030_DEFAULTS = "0";
       STRATA_HC_PERSIST = "1";
       STRATA_GDN_HEAD = "1";
       STRATA_GDN_PP = "2";
@@ -54,9 +57,9 @@
       MALLOC_TOP_PAD_ = "268435456";
       STRATA_L3_LOOKAHEAD = "0";
       STRATA_PREFILL_EQUAL = "0";
-      STRATA_SH_STREAM = "1";
+      STRATA_SH_STREAM = "0";
       STRATA_EXPDEC = "1";
-      STRATA_EXPDEC_R = "2";
+      STRATA_EXPDEC_R = "1";
       STRATA_EXPDEC_MINB = "4";
       STRATA_EXPDEC_DOWN = "1";
       STRATA_EXPDEC_DR = "4";
