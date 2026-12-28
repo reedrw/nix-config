@@ -72,21 +72,6 @@ export function strataSnapIdle(): void {
 	if (c?.live) c.live = { ...c.live, state: "idle", queued: 0 };
 }
 
-// Mirror of strataSnapIdle for when the next request is known to be on its
-// way: snap to READING immediately, bar faked at 0% until the poll lands.
-export function strataSnapReading(): void {
-	const c = telemetryCache();
-	if (!c?.live) return;
-	const live = c.live;
-	const total =
-		typeof live.prompt_total === "number" && live.prompt_total > 0
-			? live.prompt_total
-			: typeof live.prompt_tokens === "number"
-				? live.prompt_tokens
-				: null;
-	c.live = { ...live, state: "reading", queued: 0, prompt_read: 0, prompt_total: total };
-}
-
 function getJson(root: string, path: string, signal: AbortSignal): Promise<any> {
 	return fetch(`${root}${path}`, { signal }).then(async (res) => {
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -110,6 +95,7 @@ export function ensureStrataTelemetry(root: string, onDone: () => void, force = 
 	const timer = setTimeout(() => ctrl.abort(), 5_000);
 	const settle = (data: any | null, live: any | null, error: string | null) => {
 		gt_.__piStrataTelemetry = { root, at: Date.now(), data, live, error, loading: false };
+		strataCorrelate();
 		onDone();
 	};
 	void Promise.allSettled([getJson(root, "/v1/telemetry", ctrl.signal), getJson(root, "/metrics", ctrl.signal)]).then(
@@ -183,6 +169,104 @@ export function strataRunLiveSet(on: boolean): void {
 
 export function strataRunLive(): boolean {
 	return gt_.__piStrataRunLive === true;
+}
+
+// ── request correlation ─────────────────────────────────────
+//
+// The server never tells a client its own request id, but it exposes every
+// in-flight request (work.requests rows: id/state/queued_at) and which request
+// each engine slot holds (work.slots[].request_id). The statusline stamps the
+// moment it sends a request (fetch patch below); the newest in-flight row
+// queued at or after that stamp is this instance's request. The chip then
+// colors only while THAT request is being served — admitted, reading or
+// decoding — not merely while this instance has a run in flight.
+
+export function strataNoteRequestSent(at: number): void {
+	gt_.__piStrataSentAt = at;
+	gt_.__piStrataMyReq = null; // a new send supersedes the old correlation
+}
+
+export function strataMyReqClear(): void {
+	gt_.__piStrataMyReq = null;
+}
+
+export interface StrataMyRequest {
+	id: string;
+	state: string;
+	served: boolean;
+}
+
+export function strataMyRequest(): StrataMyRequest | null {
+	return (gt_.__piStrataMyReq as StrataMyRequest | undefined) ?? null;
+}
+
+// Being served = the engine is actively working on this request: it holds the
+// fifo (admitted), a slot is reading/decoding it, or the row already reads
+// reading/decoding. queued and waiting (for a slot) are not.
+function strataRowServed(t: StrataTelemetry, id: string): boolean {
+	const slots = t.data?.work?.slots;
+	if (Array.isArray(slots) && slots.some((s: any) => s?.request_id === id)) return true;
+	const rows = t.data?.work?.requests;
+	const row = Array.isArray(rows) ? rows.find((r: any) => r?.id === id) : null;
+	return row != null && (row.state === "admitted" || row.state === "reading" || row.state === "decoding");
+}
+
+export function strataCorrelate(): void {
+	const t = strataTelemetry();
+	if (!t || !t.data) return;
+	const sentAt = gt_.__piStrataSentAt as number | undefined;
+	const my = gt_.__piStrataMyReq as StrataMyRequest | undefined;
+	if (sentAt == null) {
+		gt_.__piStrataMyReq = null;
+		return;
+	}
+	const rows = Array.isArray(t.data.work?.requests) ? t.data.work.requests : [];
+	if (my) {
+		const row = rows.find((r: any) => r?.id === my.id);
+		if (row) {
+			my.state = row.state;
+			my.served = strataRowServed(t, my.id);
+			return;
+		}
+		gt_.__piStrataMyReq = null; // left the in-flight set: finished
+		return;
+	}
+	let best: any = null;
+	for (const row of rows) {
+		if (typeof row?.queued_at === "number" && row.queued_at * 1000 >= sentAt) {
+			if (best == null || row.queued_at > best.queued_at) best = row;
+		}
+	}
+	if (best) {
+		gt_.__piStrataMyReq = { id: best.id, state: best.state, served: strataRowServed(t, best.id) };
+	}
+}
+
+// Stamp every POST this process makes to the strata server's model API. The
+// statusline keeps __piStrataRoot current; matching on it keeps other
+// providers' requests out. Installed once (globalThis flag) like the
+// openrouter routing patch.
+export function installStrataRequestPatch(): void {
+	const gt = globalThis as Record<string, unknown> & { fetch: typeof fetch };
+	const flag = gt as { __piStrataFetchPatched?: boolean };
+	if (flag.__piStrataFetchPatched) return;
+	flag.__piStrataFetchPatched = true;
+	const original = gt.fetch.bind(gt);
+	gt.fetch = async (input: any, init?: any) => {
+		try {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input?.url as string) ?? "";
+			const root = gt.__piStrataRoot as string | undefined;
+			if (root && url.startsWith(root) && init?.method === "POST") {
+				const path = url.slice(root.length).split("?")[0];
+				if (path === "/v1/chat/completions" || path === "/v1/messages" || path === "/v1/responses") {
+					strataNoteRequestSent(Date.now());
+				}
+			}
+		} catch {
+			// the patch must never break the real request
+		}
+		return original(input, init);
+	};
 }
 
 // A manual POST /load (the entry's /load command) asserts a load exactly

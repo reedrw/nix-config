@@ -28,16 +28,17 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { linkWrap, registerActionUrlHandler } from "./lib/custom-ui.ts";
 import {
 	ensureStrataTelemetry,
+	installStrataRequestPatch,
 	isStrataModel,
 	strataMem,
+	strataMyReqClear,
+	strataMyRequest,
 	strataPrefill,
 	strataLive,
 	strataModel,
 	strataRoot,
 	strataSnapIdle,
-	strataSnapReading,
 	strataEffectiveEngineState,
-	strataRunLive,
 	strataRunLiveSet,
 	strataTelemetry,
 } from "./lib/strata.ts";
@@ -316,6 +317,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   );
 
   installRoutingFetchPatch();
+  installStrataRequestPatch();
   // the lib's dialog needs a session ctx even when opened from its own
   // action-URL handler; the footer holds the freshest one
   pi.on("session_start", (_event, ctx) => setSharedUiCtx(ctx));
@@ -660,17 +662,19 @@ const strataChips = (): Chip[] => {
 	// Tokens are already streaming, so generation is under way now — don't
 	// wait for the next poll to catch up with the engine (the read→generate
 	// gap this closes is the poll's TTL).
-	const chipState = strataGenerating() && engineState ? "generating" : engineState;
-	// Only color the live telemetry while THIS pi instance has a run in flight
-	// (agent_start..agent_settled) — the only window where the server's state
-	// can be its own request. Outside that, the chip reflects whatever traffic
-	// the server happens to see (other clients, idle residue), so it renders
-	// dim instead of colored. The rest of the line stays informational.
-	const live = strataRunLive();
+	const generating = strataGenerating();
+	// Color only while THIS instance's request is actually being served: the
+	// correlated in-flight request is admitted/reading/decoding (or tokens are
+	// streaming to us). A run in flight whose request is still queued — or the
+	// engine serving another client — stays dim, and the rest of the line stays
+	// informational.
+	const myReq = strataMyRequest();
+	const served = generating || (myReq != null && myReq.served);
+	const chipState = generating ? "generating" : myReq != null && !myReq.served ? "queued" : engineState;
 	if (chipState) {
 		const chip = chipState.toUpperCase();
 		const color =
-			!live || chipState === "idle" || chipState === "unloaded"
+			!served || chipState === "idle" || chipState === "unloaded"
 				? DIM
 				: chipState === "generating"
 					? GREEN
@@ -684,8 +688,8 @@ const strataChips = (): Chip[] => {
 	// override above hides the bar immediately, instead of leaving it up until
 	// the next poll flips the cache to "generating". Shown only for THIS
 	// pi's request: another client's prefill would just be noise (the dim
-	// chip still says READING).
-	const prefill = live && chipState === "reading" ? strataPrefill(strataLive()) : null;
+	// chip still says QUEUED).
+	const prefill = served && chipState === "reading" ? strataPrefill(strataLive()) : null;
 	if (prefill) {
 		const pctTxt = `${BLUE}${Math.round(prefill.pct)}%${RESET}`;
 		chips.push({
@@ -746,6 +750,7 @@ const strataChips = (): Chip[] => {
     strataGeneratingSet(false);
     // a run is live: its first request against an unloaded model loads it
     strataRunLiveSet(true);
+    strataMyReqClear();
     turnStart = Date.now();
     elapsedMs = 0;
     samples = [];
@@ -769,6 +774,7 @@ const strataChips = (): Chip[] => {
     waiting = false;
     strataGeneratingSet(false);
     strataRunLiveSet(false);
+    strataMyReqClear();
     // the run's last request is complete server-side now: snap the engine to
     // IDLE on this render instead of waiting for the poll to catch up
     strataSnapIdle();
@@ -894,6 +900,7 @@ const strataChips = (): Chip[] => {
   // Model switches may leave the endpoints cache pointing at the old model.
   pi.on("model_select", async (_event, ctx) => {
     uiCtx = ctx;
+    (globalThis as Record<string, unknown>).__piStrataRoot = strataRoot(ctx.model);
     syncStrataTimer();
     if (!isExpanded()) return;
     ensureEndpointData();
@@ -903,6 +910,7 @@ const strataChips = (): Chip[] => {
   pi.on("session_start", async (_event, ctx) => {
     if (ctx.mode !== "tui") return;
     uiCtx = ctx;
+    (globalThis as Record<string, unknown>).__piStrataRoot = strataRoot(ctx.model);
     if (enabled) {
       syncStrataTimer();
       return;
@@ -917,14 +925,6 @@ const strataChips = (): Chip[] => {
   pi.on("tool_execution_start", async () => {
     strataGeneratingSet(false);
     strataSnapIdle();
-  });
-
-  // The tool's result goes back to the model right after this: the next
-  // request is on its way, so the chip reads READING on this very render.
-  // The engine is guaranteed loaded here (it just streamed the tool call),
-  // so this can't conflict with the UNLOADED/STARTING pair.
-  pi.on("tool_execution_end", async () => {
-    strataSnapReading();
   });
 
   pi.on("session_shutdown", async (_event, ctx) => {

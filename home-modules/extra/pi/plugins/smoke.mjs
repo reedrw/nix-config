@@ -59,6 +59,13 @@ import { Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { ToolExecutionComponent, AssistantMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
 import { installThinkingFold } from "./lib/thinking-fold/index.ts";
 import {
+	installStrataRequestPatch,
+	strataCorrelate,
+	strataMyReqClear,
+	strataMyRequest,
+	strataNoteRequestSent,
+} from "./lib/strata.ts";
+import {
 	formatThinkingSeconds,
 	formatStreamingThinkingSeconds,
 	installThinkingFoldPatch,
@@ -2013,3 +2020,72 @@ console.log("OK-CODEMODE-E2E");
 
 
 
+
+// ── Strata request correlation ─────────────────────────────────
+// The chip colors only while THIS instance's request is being served. The
+// fetch patch stamps model-API POSTs; strataCorrelate matches the newest
+// in-flight row queued at/after the stamp and tracks admitted/reading/decoding.
+{
+	const gt = globalThis;
+	const root = "http://127.0.0.1:8080";
+	gt.__piStrataRoot = root;
+	gt.__piStrataSentAt = undefined;
+	gt.__piStrataMyReq = undefined;
+
+	// fetch patch stamps model-API POSTs to the strata root only
+	const realFetch = gt.fetch;
+	gt.fetch = async () => new Response("ok");
+	installStrataRequestPatch();
+	await gt.fetch(root + "/v1/chat/completions", { method: "POST", body: "{}" });
+	if (typeof gt.__piStrataSentAt !== "number") throw new Error("strata: POST to model API must stamp send time");
+	const sentAt = gt.__piStrataSentAt;
+	await gt.fetch(root + "/health", { method: "GET" });
+	await gt.fetch(root + "/load", { method: "POST", body: "{}" });
+	if (gt.__piStrataSentAt !== sentAt) throw new Error("strata: non-model requests must not stamp");
+	gt.fetch = realFetch;
+
+	const row = (id, state, queuedAt) => ({ id, state, queued_at: queuedAt });
+	const tel = (rows, slots = []) => {
+		gt.__piStrataTelemetry = { root, at: Date.now(), data: { work: { requests: rows, slots } }, live: null, error: null, loading: false };
+	};
+
+	// queued row at/after the stamp correlates, unserved
+	tel([row("aaa", "queued", sentAt / 1000 + 0.05)]);
+	strataCorrelate();
+	let my = strataMyRequest();
+	if (!my || my.id !== "aaa" || my.served) throw new Error("strata: queued row must correlate unserved");
+
+	// admitted → served
+	tel([row("aaa", "admitted", sentAt / 1000 + 0.05)]);
+	strataCorrelate();
+	my = strataMyRequest();
+	if (!my || my.id !== "aaa" || !my.served) throw new Error("strata: admitted row must be served");
+
+	// slot-held reading → served
+	tel([row("aaa", "reading", sentAt / 1000 + 0.05)], [{ slot: 0, request_id: "aaa", state: "reading" }]);
+	strataCorrelate();
+	if (!strataMyRequest()?.served) throw new Error("strata: slot-held request must be served");
+
+	// a newer send supersedes: re-correlate to the newest row
+	strataNoteRequestSent(Date.now());
+	tel([row("bbb", "queued", Date.now() / 1000)]);
+	strataCorrelate();
+	my = strataMyRequest();
+	if (!my || my.id !== "bbb") throw new Error("strata: new send must re-correlate to the newest row");
+
+	// row leaves the in-flight set → correlation clears
+	tel([]);
+	strataCorrelate();
+	if (strataMyRequest() !== null) throw new Error("strata: finished request must clear correlation");
+
+	// rows queued before the stamp are not ours
+	strataNoteRequestSent(Date.now());
+	tel([row("ccc", "queued", (Date.now() - 5000) / 1000)]);
+	strataCorrelate();
+	if (strataMyRequest() !== null) throw new Error("strata: older rows must not correlate");
+
+	strataMyReqClear();
+	gt.__piStrataSentAt = undefined;
+	gt.__piStrataTelemetry = undefined;
+	console.log("OK-STRATA-CORRELATION");
+}
