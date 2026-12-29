@@ -18,6 +18,7 @@
   cmake,
   ninja,
   zlib,
+  autoPatchelfHook,
   rocmPackages,
   strataSrc,
   gpuTargets ? [ "gfx1030" ],
@@ -49,6 +50,9 @@ stdenv.mkDerivation {
   nativeBuildInputs = [
     cmake
     ninja
+    # A foreign ROCm's clang does not link for Nix; autoPatchelf sets the
+    # interpreter and the buildInputs' library paths.
+    autoPatchelfHook
   ];
   buildInputs =
     (with rocmPackages; [

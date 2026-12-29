@@ -8,7 +8,7 @@
     host = "0.0.0.0";
     openFirewall = true;
     modelFetch.enable = true;
-    engineVariant = "gfx1031Fork";
+    engineVariant = "gfx1031ForkNightly";
     modelVariant = "unbound";
     args = [
       "--expert-cache" "auto"
@@ -19,7 +19,6 @@
       "--mmap-experts"
       "--ple-io" "direct"
       "--resident-budget-gib" "12"
-      "--draft-conf" "0.30"
       "--lookup-max-t" "8"
       "--pcie-frac" "0"
       "--vision"
@@ -30,8 +29,9 @@
       "--conversation-cache-min-free-mib" "4096"
     ];
     maxContext = 524288;
-    drafting = "dflash2";
-    mtpSpec = 3;
+    drafting = "mtp";
+    mtpSpec = 6;
+    mtpMinP = 0.6;
     learnedProfile = "/var/lib/strata/profiles/qwen4-35b-a3b-unbound-rco-iq3_xxs.learned.bin";
     effort = "high";
     thinking = "on";

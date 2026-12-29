@@ -34,6 +34,16 @@
 # module generates the same shape from the options, so the service keeps
 # working across Strata updates, when the store paths inside a hand-written
 # config would not.
+#
+# ## Why there is a runtime override
+#
+# The agent configures the server without an ldp: a run-config fragment in
+# /var/lib/strata-runtime/override.json is deep-merged over the declared
+# profile at every start (ExecStartPre), and `systemctl restart strata` makes
+# it live (polkit lets wheel restart the unit without a password). The declared
+# profile stays the source of truth: a switch that deploys a different one drops
+# the fragment, so an agent's tweak never outlives the config it was made
+# against.
 {
   config,
   lib,
@@ -64,6 +74,48 @@ let
   strataEngine = pkgs.callPackage ./engine.nix { inherit strataSrc; };
   prepTools = pkgs.callPackage ./prep-tools.nix { inherit strataSrc; inherit (strataEngine) version; };
 
+  # The gfx1031 fork's own q4_lite recipe (tools/build_gfx1030_engines.sh):
+  # the MMQ prompt library with the RDNA2 dot-z and vector-copy options, native
+  # build. Shared by the fork's two ROCm builds below.
+  gfx1031ForkFlags = [
+    (lib.cmakeBool "STRATA_PREFILL_MMQ" true)
+    (lib.cmakeBool "STRATA_MMQ_VEC_COPY" true)
+    (lib.cmakeBool "STRATA_MMQ_RDNA2_DOT_Z" true)
+    (lib.cmakeBool "STRATA_BUILD_INKLING" false)
+  ];
+
+  # The ROCm nightly the gfx1031ForkNightly engine is built against (see
+  # ./rocm-nightly.nix): one prefix stands in for every ROCm component, and a
+  # wrap teaches its clang where the host C++ runtime lives.
+  rocmNightly = import ./rocm-nightly.nix { inherit pkgs; };
+  nightlyClang = pkgs.runCommand "hipclang-nightly-wrap" { } ''
+    mkdir -p $out/bin
+    cat > $out/bin/clang++ <<WRAP
+#!${pkgs.bash}/bin/bash
+exec ${rocmNightly}/lib/llvm/bin/clang++ \
+  -isystem ${pkgs.stdenv.cc.cc}/include/c++/16.2.0 \
+  -isystem ${pkgs.stdenv.cc.cc}/include/c++/16.2.0/x86_64-unknown-linux-gnu \
+  -isystem ${pkgs.glibc.dev}/include \
+  -B${pkgs.stdenv.cc.cc}/lib/gcc/x86_64-unknown-linux-gnu/16.2.0 \
+  -B${pkgs.glibc}/lib \
+  -L${pkgs.stdenv.cc.cc}/lib/gcc/x86_64-unknown-linux-gnu/16.2.0 \
+  -L${pkgs.stdenv.cc.cc.lib}/lib \
+  -L${pkgs.glibc}/lib \
+  "\$@"
+WRAP
+    chmod +x $out/bin/clang++
+  '';
+  nightlyRocmPackages = {
+    clr = rocmNightly // { hipClangPath = "${nightlyClang}/bin"; };
+    hipblas = rocmNightly;
+    hipblas-common = rocmNightly;
+    hipblaslt = rocmNightly;
+    rocblas = rocmNightly;
+    rocprim = rocmNightly;
+    hipcub = rocmNightly;
+    rocm-device-libs = rocmNightly;
+  };
+
   # The engine packages, keyed by the sources-flake input they build from;
   # {option}`engineVariant` picks one. The fork overrideAttrs the upstream build.
   engines = {
@@ -86,12 +138,14 @@ let
     gfx1031Fork = pkgs.callPackage ./engine.nix {
       strataSrc = sources.inputs.gfx1031Fork;
       portable = false;
-      extraCmakeFlags = [
-        (lib.cmakeBool "STRATA_PREFILL_MMQ" true)
-        (lib.cmakeBool "STRATA_MMQ_VEC_COPY" true)
-        (lib.cmakeBool "STRATA_MMQ_RDNA2_DOT_Z" true)
-        (lib.cmakeBool "STRATA_BUILD_INKLING" false)
-      ];
+      extraCmakeFlags = gfx1031ForkFlags;
+    };
+    # The same fork against the ROCm nightly instead of nixpkgs' ROCm.
+    gfx1031ForkNightly = pkgs.callPackage ./engine.nix {
+      strataSrc = sources.inputs.gfx1031Fork;
+      rocmPackages = nightlyRocmPackages;
+      portable = false;
+      extraCmakeFlags = gfx1031ForkFlags;
     };
   };
 
@@ -202,6 +256,7 @@ let
         qwen4_mtp = mtpRt;
         qwen4_mtp_mode = "auto";
         qwen4_mtp_spec = cfg.mtpSpec;
+        qwen4_mtp_min_p = cfg.mtpMinP;
         # The drafter's confidence, as the person's own option (see draftConf).
         user_args = lib.optionals (dflash2On && draftConf != null) [
           "--draft-conf"
@@ -238,12 +293,9 @@ let
         # environment pins the same card for the ROCm runtime.
         inherit (cfg) gpu;
         gpus_asked = if cfg.gpu != null then true else null;
-        env = cfg.environment
-          // lib.optionalAttrs (builtins.pathExists "${cfg.package}/share/strata/tools/hip") {
-            # The Terminal tree carries the rocBLAS solution tables (tools/hip); the
-            # engine takes the one matching its own rocBLAS build.
-            STRATA_ROCBLAS_TUNING = "${cfg.package}/share/strata/tools/hip";
-          };
+        env = cfg.environment // {
+          STRATA_ROCBLAS_TUNING = "${rocblasTuning}";
+        };
         vision =
           if cfg.vision.enable then
             {
@@ -260,6 +312,36 @@ let
     };
 
   engineConfig = pkgs.writeText "strata-service.json" (builtins.toJSON engineSettings);
+
+  # The rocBLAS prompt-GEMM tuning tables: the Terminal's shipped tables plus a
+  # table calibrated on this host's ROCm build (see ./rocblas/). The engine
+  # picks the file whose header matches the runtime rocBLAS (arch, version, OS,
+  # library hash); a ROCm bump mismatches it and the engine falls back to
+  # rocBLAS's own kernels.
+  rocblasTuning =
+    let
+      shipped = "${cfg.package}/share/strata/tools/hip";
+    in
+    pkgs.runCommand "strata-rocblas-tuning" { } ''
+      mkdir -p $out
+      ${lib.optionalString (builtins.pathExists shipped) ''
+        cp ${shipped}/*.txt $out/ 2>/dev/null || true
+      ''}
+      cp ${./rocblas}/*.txt $out/
+    '';
+
+  # The runtime override layer (see the header): the agent writes a fragment
+  # into the runtime dir and restarts the unit; ExecStartPre deep-merges it over
+  # the declared profile into /run, and the activation script below drops the
+  # fragment whenever a switch deploys a different declared profile.
+  runtimeOverrideDir = "/var/lib/strata-runtime";
+  runtimeOverride = "${runtimeOverrideDir}/override.json";
+  runtimeProfile = "/run/strata/profile.json";
+  mergeRuntimeConfig = pkgs.writeShellApplication {
+    name = "strata-runtime-merge";
+    runtimeInputs = [ pkgs.jq pkgs.coreutils ];
+    text = builtins.readFile ./merge-runtime-config.sh;
+  };
 
   # The pinned inputs of the selected model variant, and the fetch+prepare
   # script that downloads them and builds the derived files under the state
@@ -486,6 +568,17 @@ in
       '';
     };
 
+    mtpMinP = lib.mkOption {
+      type = lib.types.nullOr (lib.types.addCheck lib.types.float (x: x >= 0 && x <= 1));
+      default = null;
+      example = 0.6;
+      description = lib.mdDoc ''
+        Confidence threshold for extending an MTP verify window (the run
+        config's `qwen4_mtp_min_p`, the engine's `--spec-min-p`): a draft
+        below it ends the window. Null leaves the Terminal's default (0.5).
+      '';
+    };
+
     learnedProfile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -611,6 +704,21 @@ in
       };
     };
 
+    # Passwordless `systemctl restart strata` for wheel: the agent changes the
+    # runtime override and restarts the unit without an ldp (see the override
+    # merge in ExecStartPre). Restart only — start/stop still ask.
+    security.polkit.extraConfig = lib.mkBefore ''
+      polkit.addRule(function(action, subject) {
+        if (action.id == "org.freedesktop.systemd1.manage-units" &&
+            action.lookup("unit") == "strata.service" &&
+            action.lookup("verb") == "restart" &&
+            subject.isInGroup("wheel")) {
+          return polkit.Result.YES;
+        }
+        return polkit.Result.NOT_HANDLED;
+      });
+    '';
+
     # The `strata` command (the Terminal CLI), next to the service that runs
     # `strata serve`: launch, monitor, fetch and friends are usable by hand.
     environment.systemPackages = [ cfg.package ];
@@ -650,20 +758,26 @@ in
       // cfg.environment;
 
       serviceConfig = {
+        # The merge first, then seed the learned residency plan before the first
+        # start: the engine exits 1 on an --expert-profile it cannot read.
+        # cp -n keeps a learned file that already exists.
+        ExecStartPre = [ (lib.escapeShellArgs [
+          (lib.getExe mergeRuntimeConfig)
+          engineConfig
+          runtimeOverride
+          runtimeProfile
+        ])] ++ lib.optionals learnedOn [
+          (lib.escapeShellArgs [ mkdirBin "-p" "${builtins.dirOf learnedPath}" ])
+          (lib.escapeShellArgs [ cpBin "-n" seedProfile learnedPath ])
+        ];
         ExecStart = lib.escapeShellArgs [
           (lib.getExe cfg.package)
           "serve"
           "--profile"
-          engineConfig
-        ];
-        # Seed the learned residency plan before the first start: the engine
-        # exits 1 on an --expert-profile it cannot read. cp -n keeps a learned
-        # file that already exists.
-        ExecStartPre = lib.optionals learnedOn [
-          (lib.escapeShellArgs [ mkdirBin "-p" "${builtins.dirOf learnedPath}" ])
-          (lib.escapeShellArgs [ cpBin "-n" seedProfile learnedPath ])
+          runtimeProfile
         ];
         DynamicUser = true;
+        RuntimeDirectory = [ "strata" ];
         StateDirectory = [
           "strata"
           "strata/config"
@@ -701,6 +815,21 @@ in
         ];
       };
     };
+
+    # The declared profile wins: every switch that deploys a different one drops
+    # the runtime override, so an agent's tweak never outlives the config it was
+    # made against. The same declared path keeps it (a restart applies it).
+    system.activationScripts.strata-runtime-override = lib.stringAfter [ "etc" ] ''
+      runtime=${runtimeOverrideDir}
+      mkdir -p "$runtime"
+      chown root:users "$runtime" 2>/dev/null || true
+      chmod 0775 "$runtime" 2>/dev/null || true
+      marker="$runtime/.declared"
+      if [ ! -f "$marker" ] || [ "$(cat "$marker")" != "${engineConfig}" ]; then
+        rm -f "${runtimeOverride}"
+        printf '%s\n' "${engineConfig}" > "$marker"
+      fi
+    '';
 
     # Manual: `systemctl start strata-model-fetch`. Deliberately not in any
     # target — it downloads tens of GiB and should be run on purpose.
