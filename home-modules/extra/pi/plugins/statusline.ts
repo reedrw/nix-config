@@ -13,10 +13,11 @@
 // While the agent is working (between agent_start and agent_settled) the
 // effort label animates: the level's color pulses through grey text, and
 // "maximum" gets a rolling rainbow. A live tok/s meter (rolling 3s window
-// over output tokens) and turn timer sit between the ctx bar and spend
-// meter while streaming; once the turn settles they freeze into a dimmed
-// summary of the last turn. A session-wide prompt-cache hit rate sits to
-// the right of the tok/s meter in both states.
+// over output tokens; on strata models the server's own decode rate, or the
+// prefill rate while the prompt is being read) and turn timer sit between
+// the ctx bar and spend meter while streaming; once the turn settles they
+// freeze into a dimmed summary of the last turn. A session-wide prompt-cache
+// hit rate sits to the right of the tok/s meter in both states.
 //
 // Uses raw ANSI codes matching claude-statusline.sh so the palette matches
 // the terminal theme, not pi's internal theme.
@@ -30,10 +31,14 @@ import {
 	ensureStrataTelemetry,
 	installStrataRequestPatch,
 	isStrataModel,
+	strataCompletedRate,
+	strataLiveRate,
 	strataMem,
 	strataMyReqClear,
 	strataMyRequest,
 	strataPrefill,
+	strataPrefillRate,
+	strataSentAt,
 	strataLive,
 	strataModel,
 	strataRoot,
@@ -356,6 +361,11 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   // the branch, where the message lands right after)
   let liveRead = 0;
   let livePrompt = 0;
+  // strata rate anchoring: the server's sample is the accurate anchor; the
+  // client-side rolling rate modulates it between samples so the meter moves
+  // on every token like the old counter did. Re-anchored on every new sample.
+  let srvRate: number | null = null;
+  let srvClientAt: number | null = null;
   // starts with a placeholder so the meter is visible before the first turn
   let frozen: { rate: number | null; ms: number } = { rate: null, ms: 0 };
   let lastTokRender = 0;
@@ -381,6 +391,14 @@ export default function statuslineExtension(pi: ExtensionAPI) {
           // let the rate expire when nothing has streamed for a while
           const last = samples[samples.length - 1];
           if (last && Date.now() - last.t > RATE_WINDOW_MS) rate = null;
+          // keep the telemetry cache hot while a run is live: the footer
+          // reads the server's rate (decode AND prefill) from it, and the
+          // strata line's own timer only runs while that line is visible.
+          // The TTL throttles this to one fetch per 2s.
+          const root = strataRoot(uiCtx?.model);
+          if (root && isStrataModel(uiCtx?.model)) {
+            ensureStrataTelemetry(root, () => tuiRef?.requestRender());
+          }
         }
         tuiRef?.requestRender();
       }, TICK_MS);
@@ -461,7 +479,40 @@ export default function statuslineExtension(pi: ExtensionAPI) {
                 // tok/s + turn timer between the ctx bar and the spend meter;
                 // the cache hit rate gets its own column after them (session-
                 // cumulative, so it reads the same live and frozen)
-                const r = waiting ? rate : frozen.rate;
+                const r0 = waiting ? rate : frozen.rate;
+                let r = r0;
+                let prefill = false;
+                if (waiting) {
+                  // strata models: prefer the server's own numbers — the
+                  // windowed decode rate while generating, the prefill rate
+                  // while reading (no token deltas arrive then, so this read
+                  // has to live in the render path). Falls back to the
+                  // client-side rate when the server has none.
+                  const root = strataRoot(ctx.model);
+                  if (root && isStrataModel(ctx.model)) {
+                    const cache = strataTelemetry();
+                    if (cache?.root === root) {
+                      const sr = strataLiveRate(cache);
+                      if (sr != null) {
+                        if (sr !== srvRate) {
+                          srvRate = sr;
+                          srvClientAt = rate;
+                        }
+                        const corr =
+                          srvClientAt != null && srvClientAt > 0 && rate != null && rate > 0
+                            ? Math.min(2, Math.max(0.5, rate / srvClientAt))
+                            : 1;
+                        r = sr * corr;
+                      } else {
+                        const pr = strataPrefillRate(cache);
+                        if (pr != null) {
+                          r = pr;
+                          prefill = true;
+                        }
+                      }
+                    }
+                  }
+                }
                 const dur =
                   waiting
                     ? elapsedMs > 0
@@ -469,14 +520,15 @@ export default function statuslineExtension(pi: ExtensionAPI) {
                       : ""
                     : fmtDuration(frozen.ms);
                 const rateCore = r != null ? `${Math.round(r)}` : "--";
-                const rateColor = r != null ? tokColor(r) : DIM;
+                const rateColor = r != null ? (prefill ? BLUE : tokColor(r)) : DIM;
+                const icon = prefill ? "📖" : "⚡";
                 const durBit = dur ? `${DIM} · ${RESET}${DIM}${dur}${RESET}` : "";
                 chips.push({
                   tag: "tok",
                   v: [
                     // pending until the first rate window fills
-                    `${rateColor}${BOLD}⚡ ${rateCore} tok/s${RESET}${durBit}`,
-                    `${rateColor}⚡ ${rateCore}t/s${RESET}${durBit}`,
+                    `${rateColor}${BOLD}${icon} ${rateCore} tok/s${RESET}${durBit}`,
+                    `${rateColor}${icon} ${rateCore}t/s${RESET}${durBit}`,
                     null,
                   ],
                 });
@@ -767,6 +819,8 @@ const strataChips = (): Chip[] => {
     liveRead = 0;
     livePrompt = 0;
     frozen = { rate: null, ms: 0 };
+    srvRate = null;
+    srvClientAt = null;
     syncTimer(ctx);
   });
 
@@ -786,6 +840,24 @@ const strataChips = (): Chip[] => {
     const avg =
       turnTokens > 0 && streamMs > 500 ? turnTokens / (streamMs / 1000) : null;
     frozen = { rate: avg, ms: elapsedMs };
+    // Strata knows the turn's real decode rate: settle the summary on the
+    // last request's server-reported number once the forced refresh lands
+    // the completed row (the last poll predates the request's finish).
+    const root = strataRoot(ctx.model);
+    if (root && isStrataModel(ctx.model)) {
+      const sentAt = strataSentAt();
+      const ms = elapsedMs;
+      const apply = () => {
+        if (frozen.ms !== ms) return; // a newer settle already landed
+        const sr = sentAt != null ? strataCompletedRate(sentAt) : null;
+        if (sr != null) {
+          frozen = { rate: sr, ms };
+          tuiRef?.requestRender();
+        }
+      };
+      apply();
+      ensureStrataTelemetry(root, apply, true);
+    }
     syncTimer(ctx);
   });
 

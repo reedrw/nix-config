@@ -48,6 +48,7 @@ export interface StrataTelemetry {
 	at: number;
 	data: any | null;
 	live: any | null;
+	requests: any[] | null;
 	error: string | null;
 	loading: boolean;
 }
@@ -82,19 +83,20 @@ function getJson(root: string, path: string, signal: AbortSignal): Promise<any> 
 export function ensureStrataTelemetry(root: string, onDone: () => void, force = false): void {
 	const c = telemetryCache();
 	if (!force && c && c.root === root && !c.loading && Date.now() - c.at < TELEMETRY_TTL_MS) return;
-	if (c && c.loading && c.root === root) return; // load in flight
+	if (!force && c && c.loading && c.root === root) return; // load in flight
 	gt_.__piStrataTelemetry = {
 		root,
 		at: Date.now(),
 		data: c?.data ?? null,
 		live: c?.live ?? null,
+		requests: c?.requests ?? null,
 		error: null,
 		loading: true,
 	};
 	const ctrl = new AbortController();
 	const timer = setTimeout(() => ctrl.abort(), 5_000);
-	const settle = (data: any | null, live: any | null, error: string | null) => {
-		gt_.__piStrataTelemetry = { root, at: Date.now(), data, live, error, loading: false };
+	const settle = (data: any | null, live: any | null, requests: any[] | null, error: string | null) => {
+		gt_.__piStrataTelemetry = { root, at: Date.now(), data, live, requests, error, loading: false };
 		strataCorrelate();
 		onDone();
 	};
@@ -102,7 +104,9 @@ export function ensureStrataTelemetry(root: string, onDone: () => void, force = 
 		([tel, met]) => {
 			const data = tel.status === "fulfilled" ? tel.value : null;
 			const live = met.status === "fulfilled" ? (met.value?.live ?? null) : null;
-			settle(data, live, tel.status === "fulfilled" ? null : String((tel.reason as Error)?.message ?? tel.reason));
+			const requests =
+				met.status === "fulfilled" && Array.isArray(met.value?.requests) ? met.value.requests : null;
+			settle(data, live, requests, tel.status === "fulfilled" ? null : String((tel.reason as Error)?.message ?? tel.reason));
 		},
 	);
 }
@@ -184,6 +188,49 @@ export function strataRunLive(): boolean {
 export function strataNoteRequestSent(at: number): void {
 	gt_.__piStrataSentAt = at;
 	gt_.__piStrataMyReq = null; // a new send supersedes the old correlation
+}
+
+export function strataSentAt(): number | null {
+	const t = gt_.__piStrataSentAt;
+	return typeof t === "number" ? t : null;
+}
+
+// Live decode rate from the /metrics live view: the server's own windowed
+// rate while generating (null otherwise); tok_s_mean covers the first moments
+// of a request, before the window fills.
+export function strataLiveRate(cache: StrataTelemetry | null): number | null {
+	if (cache?.live?.state !== "generating") return null;
+	const t = cache.live.tok_s;
+	if (typeof t === "number" && t > 0) return t;
+	const m = cache.live.tok_s_mean;
+	if (typeof m === "number" && m > 0) return m;
+	return null;
+}
+
+// Prefill rate while the engine reads the prompt: its mean over newly-read
+// tokens, null until the engine reports it (lags the state flip a tick or
+// two).
+export function strataPrefillRate(cache: StrataTelemetry | null): number | null {
+	if (cache?.live?.state !== "reading") return null;
+	const p = cache.live.prefill_tok_s_mean;
+	if (typeof p === "number" && p > 0) return p;
+	return null;
+}
+
+// The most recent completed request's decode rate at or after `since` (a
+// request-send timestamp): rows carry `time` (server-side start) and
+// `decode_tok_s`. Null when no matching row is cached yet.
+export function strataCompletedRate(since: number): number | null {
+	const rows = telemetryCache()?.requests;
+	if (!Array.isArray(rows)) return null;
+	let best: any = null;
+	for (const r of rows) {
+		if (typeof r?.time !== "number" || r.time < since) continue;
+		const rate = r.decode_tok_s;
+		if (typeof rate !== "number" || rate <= 0) continue;
+		if (best == null || r.time > best.time) best = r;
+	}
+	return best != null ? best.decode_tok_s : null;
 }
 
 export function strataMyReqClear(): void {
