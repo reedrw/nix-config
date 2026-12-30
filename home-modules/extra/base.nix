@@ -7,7 +7,6 @@ let
     moreutils # more scripting tools
     mountiso  # easy iso mounting
     ripgrep   # recursive grep
-    screen    # terminal multiplexer
     wget      # download utility
     progress  # progress viewer
     p7zip     # 7z unzipper
@@ -70,7 +69,6 @@ in
   # paths it should manage.
   home = {
     sessionVariables = {
-      SCREENDIR = "${config.xdg.dataHome}/screen";
       _JAVA_OPTIONS="-Djava.util.prefs.userRoot=${config.xdg.dataHome}/java";
       XDG_CONFIG_HOME = config.xdg.configHome;
       XDG_CACHE_HOME = config.xdg.cacheHome;
