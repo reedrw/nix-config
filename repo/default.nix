@@ -74,8 +74,8 @@ in
   in {
     _module.args = { inherit pkgs; };
     imports = [ ./git-hooks ];
-    packages = pkgs.myPkgs;
-    legacyPackages = { inherit util; };
+    # packages = pkgs.myPkgs;
+    legacyPackages = pkgs.myPkgs // { inherit util; };
 
     devShells.default = pkgs.mkShell {
       name = "nix-config";
