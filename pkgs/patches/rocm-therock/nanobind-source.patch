@@ -1,0 +1,15 @@
+Point hipBLASLt's tensilelite rocisa at the vendored nanobind. The in-tree
+build always FetchContents nanobind from GitHub, which the offline build
+cannot reach; the lock provides it at third-party/nanobind.
+
+--- a/math-libs/BLAS/CMakeLists.txt
++++ b/math-libs/BLAS/CMakeLists.txt
+@@ -166,6 +166,7 @@
+     -DROCISA_USE_STABLE_ABI=ON
+     -DHIPBLASLT_ENABLE_ROCROLLER=${_enable_rocRoller}
+     -DHIPBLASLT_ENABLE_FETCH=OFF
+     -DHIPBLASLT_ENABLE_THEROCK=ON
++    -DFETCHCONTENT_SOURCE_DIR_NANOBIND=${THEROCK_SOURCE_DIR}/third-party/nanobind
+   CMAKE_INCLUDES
+     therock_explicit_finders.cmake
+   COMPILER_TOOLCHAIN

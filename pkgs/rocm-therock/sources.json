@@ -1,0 +1,166 @@
+[
+  {
+    "path": "therock",
+    "url": "https://github.com/ROCm/TheRock",
+    "rev": "9a27442c51d1857d642a0990bdd5de19a55226aa",
+    "hash": "sha256-acWPEdBYNpiIGirOoJq+UccFpdPonxRpgvi/PtbQrWY="
+  },
+  {
+    "path": "base/half",
+    "url": "https://github.com/ROCm/half",
+    "rev": "207ee58595a64b5c4a70df221f1e6e704b807811",
+    "hash": "sha256-If9O5BEeymsLN+C0drZsPSxEWXpJTxeDBGNHNXSumm4="
+  },
+  {
+    "path": "base/rocm-cmake",
+    "url": "https://github.com/ROCm/rocm-cmake",
+    "rev": "10155d7272ea1bf79f6b5a9dbc339657af1aa372",
+    "hash": "sha256-im6UO0crO0Jc27zkTsdvJYPHit8IGlw/vDPGrmP1XqY="
+  },
+  {
+    "path": "compiler/amd-llvm",
+    "url": "https://github.com/ROCm/llvm-project",
+    "rev": "bdc35841c97ff51400273b91d7bc05c96e19c2d9",
+    "hash": "sha256-/cmx+DlICcMieMMESkdXXoYLuFa8Upf/Q6w4+Ew7Eo4="
+  },
+  {
+    "path": "compiler/hipify",
+    "url": "https://github.com/ROCm/HIPIFY",
+    "rev": "118b213d89bea7bb7bedddae3e5ec7b14d4a26c5",
+    "hash": "sha256-AESniqq68FVmxHNASbkwJtwtwB3bwaB7NMHx3B6pXjs="
+  },
+  {
+    "path": "compiler/spirv-llvm-translator",
+    "url": "https://github.com/ROCm/SPIRV-LLVM-Translator",
+    "rev": "24a9abfe0af17e3d2a0b37abfc3d21bf56a3ac2d",
+    "hash": "sha256-xKRw3S5YzdlHtP6b6f4lKDe4fK4NEef/P3p1sgzaohc="
+  },
+  {
+    "path": "rocm-libraries",
+    "url": "https://github.com/ROCm/rocm-libraries",
+    "rev": "8faffed0f978198ccf6fcfbd57e8db6afc83f35f",
+    "hash": "sha256-yVB9AWwzqep9m6yvUNzWdaRdKwVX9IEXHc1v2w/aqEI="
+  },
+  {
+    "path": "rocm-systems",
+    "url": "https://github.com/ROCm/rocm-systems",
+    "rev": "43fa692e568e65a1fb84f2d1c74415b042839f10",
+    "hash": "sha256-cDHp2YeUmEfi3lZh9gaNdIDnP3HBLQQp9fDTDLq0bC4="
+  },
+  {
+    "path": "rocm-systems/projects/amdsmi/esmi_ib_library",
+    "url": "https://github.com/amd/esmi_ib_library.git",
+    "rev": "d494a3194ceb4cc4dbb2debf9fcbe8773c6d3bef",
+    "hash": "sha256-StSYzyIujaH8UJIRpfJC0lf+oVT9fWflJgQONvRqu70="
+  },
+  {
+    "path": "third-party/nanobind",
+    "name": "nanobind-9b3afa9-sub",
+    "url": "https://github.com/wjakob/nanobind.git",
+    "rev": "9b3afa9dbdc23641daf26fadef7743e7127ff92f",
+    "hash": "sha256-1CU5aRhiVPGXLVYZzOM8ELgRwa3hz7kQSwlTYsvFE7s=",
+    "submodules": true
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-register/external/fmt",
+    "url": "https://github.com/fmtlib/fmt",
+    "rev": "123913715afeb8a437e6388b4473fcc4753e1c9a",
+    "hash": "sha256-sUbxlYi/Aupaox3JjWFqXIjcaQa0LFjclQAOleT+FRA="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-register/external/glog",
+    "url": "https://github.com/google/glog",
+    "rev": "7b134a5c82c0c0b5698bb6bf7a835b230c5638e4",
+    "hash": "sha256-+nwWP6VBmhgU7GCPSEGUzvUSCc48wXME181WpJ5ABP4="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/abseil-cpp",
+    "url": "https://github.com/abseil/abseil-cpp",
+    "rev": "255c84dadd029fd8ad25c5efb5933e47beaa00c7",
+    "hash": "sha256-TJT2Kzc64zI42FAbbGWP3Sshh1dU/D/AtEpgZrrhebg="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/cereal",
+    "url": "https://github.com/jrmadsen/cereal",
+    "rev": "40a30defcb8874270a04836d316502b08904b2bc",
+    "hash": "sha256-iNg1U0g4Opj3VcZ2cv1q6hxXHio601KubCchNyfbih4="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/doxygen-awesome-css",
+    "url": "https://github.com/jothepro/doxygen-awesome-css",
+    "rev": "df83fbf22cfff76b875c13d324baf584c74e96d0",
+    "hash": "sha256-WlLf0cHskFNC0M5CqFNfmEIzOzTocesqOqgawz4fpNY="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/elfio",
+    "url": "https://github.com/serge1/ELFIO",
+    "rev": "575bfdb12cd90fa8913660295103549f151d116a",
+    "hash": "sha256-XvSK/OfH/krsiH3Tm/LdeuW9DePWGN8qHk8DDfzcP/Y="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/filesystem",
+    "url": "https://github.com/gulrak/filesystem",
+    "rev": "8a2edd6d92ed820521d42c94d179462bf06b5ed3",
+    "hash": "sha256-XZ0IxyNIAs2tegktOGQevkLPbWHam/AOFT+M6wAWPFg="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/fmt",
+    "url": "https://github.com/fmtlib/fmt",
+    "rev": "407c905e45ad75fc29bf0f9bb7c5c2fd3475976f",
+    "hash": "sha256-ZmI1Dv0ZabPlxa02OpERI47jp7zFfjpeWCy1WyuPYZ0="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/googletest",
+    "url": "https://github.com/google/googletest",
+    "rev": "46db91ef6ffcc128b2d5f31118ae1108109e3400",
+    "hash": "sha256-IINzCiAegOdxR0MZ3R2feHcUXk8+eRUcqVfjQ3a1qNE="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/gotcha",
+    "url": "https://github.com/ROCm/GOTCHA",
+    "rev": "b944da10ff9b3364ef2e4b12e02cb2464e05dd48",
+    "hash": "sha256-FxCCtJnWFod5VXqfb+r0XlfcCAtcjNwfIsVhjUPlRQU="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/json",
+    "url": "https://github.com/nlohmann/json",
+    "rev": "e41905fcb0938a7502d25ea5242c6b41396e21b0",
+    "hash": "sha256-jqk9TS8qvucsZaK6HS5NNyFYnkyxQLNloF6pFtSrzMQ="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/perfetto",
+    "url": "https://github.com/google/perfetto",
+    "rev": "eb5ef24c58d13cec289d733d03f0f3f0ed321b12",
+    "hash": "sha256-9v4kUKpOLosGayu+GhhPOW/+NXSjX5Lngbt8YJ3KxFM="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/ptl",
+    "url": "https://github.com/jrmadsen/PTL",
+    "rev": "48df41625430d27ce43cf197fd467a8dda87cb45",
+    "hash": "sha256-DZQUjg8l1n6iPx9OCn3W3tt2vcwnQfgijCoIKjywF8I="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/pybind11",
+    "url": "https://github.com/pybind/pybind11",
+    "rev": "914c06fb252b6cc3727d0eedab6736e88a3fcb01",
+    "hash": "sha256-O3bkexUBa+gfiJEM6KSR8y/iVqHqlCFmz/9EghxdIpw="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/sqlite",
+    "url": "https://github.com/sqlite/sqlite",
+    "rev": "f5fb820c0f4781337faf02ed871be68d13a83d94",
+    "hash": "sha256-35xrRPgoj92rji9EAyCHvhMP/NEz9hffOMJyhSKCCZ8="
+  },
+  {
+    "path": "rocm-systems/projects/rocprofiler-sdk/external/yaml-cpp",
+    "url": "https://github.com/jbeder/yaml-cpp",
+    "rev": "7b469b4220f96fb3d036cf68cd7bd30bd39e61d2",
+    "hash": "sha256-3uYp9n6dKr07YdYZVjRSZCWm6ZV+sx9pVWoEg9gFuE4="
+  },
+  {
+    "path": "third-party/spirv-headers",
+    "url": "https://github.com/KhronosGroup/SPIRV-Headers.git",
+    "rev": "575b6512579ebde466ed3dfc04e413439d14d95d",
+    "hash": "sha256-3rwS244bzx8f9r3fPvTACPTM8Yre/Dqg3eN2OzILSdw="
+  }
+]

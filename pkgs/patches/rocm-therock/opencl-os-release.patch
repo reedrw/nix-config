@@ -1,0 +1,18 @@
+Read /etc/os-release in the OpenCL packaging only where it exists.
+
+The RPM metadata of the OpenCL runtime names its ICD loader package after
+the distribution that /etc/os-release names. The Nix build sandbox has no
+/etc/os-release, and file(READ) of a missing file stops the configure;
+without the file, the package name keeps its default, ocl-icd.
+
+--- a/rocm-systems/projects/clr/opencl/packaging/CMakeLists.txt
++++ b/rocm-systems/projects/clr/opencl/packaging/CMakeLists.txt
+@@ -105,7 +105,7 @@
+   set(CPACK_RPM_ASAN_PACKAGE_REQUIRES "comgr-asan, hsa-rocr-asan, rocm-core-asan")
+ else()
+   set(OCL_ICD_PACKAGE "ocl-icd")
+-  if(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
++  if(${CMAKE_SYSTEM_NAME} STREQUAL "Linux" AND EXISTS "/etc/os-release")
+     file(READ "/etc/os-release" OS_RELEASE_CONTENT)
+     string(TOLOWER "${OS_RELEASE_CONTENT}" OS_RELEASE_CONTENT_LOWER)
+     if(OS_RELEASE_CONTENT_LOWER MATCHES "suse" OR OS_RELEASE_CONTENT_LOWER MATCHES "sles")

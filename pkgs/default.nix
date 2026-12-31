@@ -9,6 +9,7 @@ let
     linuwux-runtime = pkgs.callPackage ./linuwux-runtime { inherit inputs; };
     mountiso = pkgs.callPackage ./mountiso { };
     pi-bolt = pkgs.callPackage ./pi-bolt { };
+    rocm-therock = pkgs.callPackage ./rocm-therock { };
     unscene = self.callPackage ./unscene { };
     update-all = pkgs.callPackage ./update-all { };
     wheelwizard-unwrapped = pkgs.callPackage ./wheelwizard/unwrapped.nix { };

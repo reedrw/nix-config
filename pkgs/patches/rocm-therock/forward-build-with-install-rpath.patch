@@ -1,0 +1,11 @@
+--- a/cmake/therock_subproject.cmake
++++ b/cmake/therock_subproject.cmake
+@@ -1942,6 +1942,8 @@
+   # General settings applicable to all toolchains.
+   string(APPEND _toolchain_contents "set(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n")
+   string(APPEND _toolchain_contents "set(CMAKE_INSTALL_LIBDIR @CMAKE_INSTALL_LIBDIR@)\n")
++  string(APPEND _toolchain_contents "set(CMAKE_BUILD_WITH_INSTALL_RPATH @CMAKE_BUILD_WITH_INSTALL_RPATH@)\n")
++  string(APPEND _toolchain_contents "set(FETCHCONTENT_SOURCE_DIR_SPIRV-HEADERS @FETCHCONTENT_SOURCE_DIR_SPIRV-HEADERS@)\n")
+   string(APPEND _toolchain_contents "set(CMAKE_PLATFORM_NO_VERSIONED_SONAME @CMAKE_PLATFORM_NO_VERSIONED_SONAME@)\n")
+
+   # Propagate super-project flags to the sub-project by default.

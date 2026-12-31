@@ -1,0 +1,16 @@
+Point the scripts of libcap at the bash that patches its sources.
+
+TheRock downloads libcap while it builds, so ROCn cannot rewrite the
+interpreter lines beforehand. progs/mkcapshdoc.sh names /bin/bash, which
+the Nix build sandbox and NixOS do not have.
+
+--- a/third-party/sysdeps/linux/libcap/patch_source.sh
++++ b/third-party/sysdeps/linux/libcap/patch_source.sh
+@@ -68,3 +68,7 @@
+ sed -i 's|libcap.so|librocm_sysdeps_cap.so|' "$PROGS_MAKEFILE"
+
+ echo "==> Library renaming patches applied successfully"
++
++# Neither the Nix build sandbox nor NixOS has /bin/bash.
++find "$SOURCE_DIR" -type f -name '*.sh' \
++  -exec sed -i "1s|^#!/bin/bash|#!$BASH|" {} +

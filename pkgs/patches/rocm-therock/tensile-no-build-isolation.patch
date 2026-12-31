@@ -1,0 +1,16 @@
+Pass --no-build-isolation to Tensile's pip install explicitly. pip 26
+recognises the PIP_NO_BUILD_ISOLATION environment variable in its config but
+does not apply it, so the build-dependency step still runs and, with the index
+off, cannot satisfy setuptools>=40.8.0. The flag makes the intent unambiguous.
+
+--- a/rocm-libraries/projects/rocblas/cmake/virtualenv.cmake
++++ b/rocm-libraries/projects/rocblas/cmake/virtualenv.cmake
+@@ -63,7 +63,7 @@
+     message("${VIRTUALENV_BIN_DIR}/${VIRTUALENV_PYTHON_EXENAME} -m pip install ${ARGN}")
+     execute_process(
+       RESULT_VARIABLE rc
+-      COMMAND ${VIRTUALENV_BIN_DIR}/${VIRTUALENV_PYTHON_EXENAME} -m pip install ${ARGN}
++      COMMAND ${VIRTUALENV_BIN_DIR}/${VIRTUALENV_PYTHON_EXENAME} -m pip install --no-build-isolation ${ARGN}
+     )
+     if(rc)
+       message(FATAL_ERROR ${rc})

@@ -1,0 +1,19 @@
+Only declare the primlibs benchmark deps and include when the benchmarks
+are actually built. The amd_smi package is resolved from BUILD_DEPS in the
+sub-project's _init.cmake, before project() enables the languages; with a
+toolchain file in play, the SHARED imported target of amd_smi then fails
+with "ADD_LIBRARY called with SHARED option but the target platform does
+not support dynamic linking". With testing off the benchmarks are not
+built, so the dep and its include injection are not needed.
+
+--- a/math-libs/CMakeLists.txt
++++ b/math-libs/CMakeLists.txt
+@@ -10,7 +10,7 @@
+ if(NOT WIN32)
+   if(NOT TARGET amdsmi)
+     set(_primlibs_benchmark_enable "OFF")
+-  else()
++  elseif(_primlibs_benchmark_enable)
+     set(_primlibs_benchmark_deps amdsmi)
+     set(_primlibs_benchmark_includes therock_primlibs_benchmark_deps.cmake)
+   endif()
