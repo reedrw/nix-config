@@ -23,8 +23,8 @@ let
   forkSrc = pkgs.fetchFromGitHub {
     owner = "Kickskii";
     repo = "Strata-gfx1031-fork";
-    rev = "42e8b41280aafc6976f1218a01303176905640b5";
-    hash = "sha256-hQLJCC0pZYxgjW6Nu3JRHpPUHbZ9x/hwySIvborqIeM=";
+    rev = "467f8b7d514dc9749497266e5332cd0452904e6b";
+    hash = "sha256-deHhw3jWDPaQAkKtydVSUXOviwywEvnJn5mVP95zFvE=";
   };
   forkFlags = [
     (lib.cmakeBool "STRATA_PREFILL_MMQ" true)

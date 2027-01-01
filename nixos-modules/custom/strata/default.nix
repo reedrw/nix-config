@@ -438,7 +438,7 @@ in
         start (window, confidence and the block-input tap included) and reads
         the pack from the state directory's `dflash2/` — the folder it derives
         from the manifest's `--pack`. The stock Terminal drops HIP for the
-        Qwen4 GGUF packs; the `dflash2-hip` patch on the Terminal package keeps it.
+        Qwen4 GGUF packs; the fork's Terminal keeps it.
       '';
     };
 
