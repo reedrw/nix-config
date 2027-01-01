@@ -2,7 +2,10 @@
 # local models behind an OpenAI- and Anthropic-compatible API; this module
 # builds the Terminal and the picture reader from the engine's source tree —
 # {option}`enginePackage` — so the whole stack is reproducible and survives
-# garbage collection.
+# garbage collection. The selected {option}`modelVariant` decides the engine
+# family: the Qwen4 variants run on {option}`enginePackage`, the nemochonk
+# variants on {option}`nemochonkEnginePackage` (the fork's standalone build,
+# serving the .strata packs with the picture encoder in-process).
 #
 # ## Why the service does not hold the GPU at boot by default
 #
@@ -66,9 +69,14 @@ let
   models = import ./model-manifest.nix { inherit loopingFixSrc pkgs; };
   modelVariants = lib.removeAttrs models [ "shared" ];
   selectedModel = models.${cfg.modelVariant};
+  # The selected variant's engine family: "qwen4" (the derivation below) or
+  # "nemochonk" (the fork's own engine and arguments; see the manifest entry).
+  family = selectedModel.family or "qwen4";
+  isNemochonk = family == "nemochonk";
   modelManifest = {
+    inherit family;
     inherit (selectedModel) model;
-    files = models.shared.files ++ selectedModel.files;
+    files = lib.optionals (family == "qwen4") models.shared.files ++ selectedModel.files;
   };
 
   # The paths the selected variant's manifest fixes, for the run config and
@@ -86,10 +94,15 @@ let
   # learned profile the engine writes back (#477) once {option}`learnedProfile`
   # names one. The engine exits 1 on an --expert-profile it cannot read, so the
   # service seeds the learned file from the static one before the first start.
+  # Qwen4 only: the nemochonk engine has no expert profile.
   seedProfile = "${modelDir}/${selectedModel.model.profileFile}";
-  learnedOn = cfg.learnedProfile != null;
+  learnedOn = cfg.learnedProfile != null && !isNemochonk;
   learnedPath = if learnedOn then toString cfg.learnedProfile else "";
-  modelArgs = [
+  # The arguments the selected variant's manifest fixes. Qwen4: the pack, trunk
+  # and PLE paths and the expert profile. Nemochonk: the .strata packs the fork's
+  # engine reads — the trunk (--model), the DMTP-5 drafter and the Vision shard
+  # (the picture encoder is in-process, so no separate reader).
+  qwen4ModelArgs = [
     "--pack"
     "${stateDir}/${selectedModel.model.packDir}"
     "--native"
@@ -101,6 +114,19 @@ let
     "--expert-profile"
     (if learnedOn then learnedPath else seedProfile)
   ];
+  nemochonkModelArgs =
+    [ "--model" "${modelDir}/${selectedModel.model.packFile}" ]
+    ++ lib.optionals (selectedModel.model.dmtp5File or null != null) [
+      "--dmtp5"
+      "${modelDir}/${selectedModel.model.dmtp5File}"
+    ]
+    ++ lib.optionals (cfg.vision.enable && selectedModel.model.visionFile or null != null) [
+      "--vision"
+      "${modelDir}/${selectedModel.model.visionFile}"
+      "--vision-mode"
+      "cpu"
+    ];
+  modelArgs = if isNemochonk then nemochonkModelArgs else qwen4ModelArgs;
 
   # The drafter's own arguments when drafting = "dflash2": the pack the server
   # runs (--draft-model) and the window option taken out of the host's arguments.
@@ -116,7 +142,7 @@ let
       go = rest: if rest == [ ] then [ ] else if builtins.elemAt rest 0 == "--spec" then go (lib.drop 2 rest) else [ (builtins.elemAt rest 0) ] ++ go (lib.drop 1 rest);
     in
     go args;
-  dflash2On = cfg.drafting == "dflash2";
+  dflash2On = cfg.drafting == "dflash2" && !isNemochonk;
   hostArgs = if dflash2On then withoutSpec cfg.args else cfg.args;
   draftArgs = lib.optionals dflash2On [
     "--draft-model"
@@ -155,18 +181,18 @@ let
     lib.filterAttrs (
       _: v: v != null
     ) {
-        exe = lib.getExe cfg.enginePackage;
+        exe = lib.getExe (if isNemochonk then cfg.nemochonkEnginePackage else cfg.enginePackage);
         args = modelArgs ++ hostArgs ++ draftArgs ++ learnedArgs ++ [
-          "--max-context"
+          (if isNemochonk then "--ctx" else "--max-context")
           (toString cfg.maxContext)
         ];
         # The Qwen4 GGUF sidecar, as the run config names it (serve/qwen4_kind.py):
         # the runtime path and its window; the server writes the engine's
-        # --mtp and --spec flags from these keys at every start.
-        qwen4_mtp = mtpRt;
-        qwen4_mtp_mode = "auto";
-        qwen4_mtp_spec = cfg.mtpSpec;
-        qwen4_mtp_min_p = cfg.mtpMinP;
+        # --mtp and --spec flags from these keys at every start. Qwen4 only.
+        qwen4_mtp = if isNemochonk then null else mtpRt;
+        qwen4_mtp_mode = if isNemochonk then null else "auto";
+        qwen4_mtp_spec = if isNemochonk then null else cfg.mtpSpec;
+        qwen4_mtp_min_p = if isNemochonk then null else cfg.mtpMinP;
         # The drafter's confidence, as the person's own option (see draftConf).
         user_args = lib.optionals (dflash2On && draftConf != null) [
           "--draft-conf"
@@ -203,9 +229,14 @@ let
         # environment pins the same card for the ROCm runtime.
         inherit (cfg) gpu;
         gpus_asked = if cfg.gpu != null then true else null;
-        env = cfg.environment;
+        env = (selectedModel.env or { }) // cfg.environment;
+        # The family the server recognises the engine kind by (serve/
+        # nemochonk_kind.py); null for the Qwen4 engines, which the arch and the
+        # program name identify.
+        family = if isNemochonk then "nemochonk" else null;
         vision =
-          if cfg.vision.enable then
+          if isNemochonk then null
+          else if cfg.vision.enable then
             {
               exe = lib.getExe cfg.visionPackage;
               mmproj = toString cfg.vision.mmproj;
@@ -315,10 +346,12 @@ in
       description = lib.mdDoc ''
         Which model variant to serve and fetch: a key of the module's `models`
         attrset (see ./model-manifest.nix); the keys are the model names the
-        API reports. Every variant is the same Qwen4-35B-A3B shape; the
+        API reports. The Qwen4 variants are the same Qwen4-35B-A3B shape; the
         variant picks the quantization and the trunk GGUF, the expert-index
         pack, the MTP runtime and the vision encoder, and the fetch script
-        downloads that variant's pins.
+        downloads that variant's pins. The nemochonk variants are the fork's
+        NemoChonk-Nano 95B-A7B family, served by {option}`nemochonkEnginePackage`
+        off the fork's .strata packs.
       '';
     };
 
@@ -330,6 +363,18 @@ in
         The inference engine. A host overrides this for its hardware: another
         source tree, ROCm or GPU target, e.g.
         `pkgs.strataPackages.engine.override { gpuTargets = [ "gfx1100" ]; }`.
+      '';
+    };
+
+    nemochonkEnginePackage = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.strataPackages.engine-nemochonk;
+      defaultText = lib.literalExpression "pkgs.strataPackages.engine-nemochonk";
+      description = lib.mdDoc ''
+        The NemoChonk engine (the fork's standalone HIP build), used when the
+        selected {option}`modelVariant` is a nemochonk family one. A host
+        overrides this for its hardware the same way it overrides
+        {option}`enginePackage`.
       '';
     };
 
@@ -375,6 +420,28 @@ in
       '';
     };
 
+    modelDisplayName = lib.mkOption {
+      type = lib.types.str;
+      example = "Qwen4 35B A3B";
+      description = lib.mdDoc ''
+        The human-readable model name clients show. Defaults to the selected
+        {option}`modelVariant`'s manifest displayName, falling back to
+        {option}`modelName`. Consumers (the pi agent's model list) read this so
+        the name they show tracks the variant actually being served.
+      '';
+    };
+
+    thinkingLevels = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.nullOr lib.types.str);
+      description = lib.mdDoc ''
+        The thinking levels the served model's server understands, mapped to
+        the effort value sent for each; null hides a level a client would
+        otherwise offer. Defaults to the selected {option}`modelVariant`'s
+        manifest thinkingLevels. Clients (the pi agent's model list) read this
+        so the levels they offer track the variant actually being served.
+      '';
+    };
+
     tokenizer = lib.mkOption {
       type = lib.types.str;
       example = "/var/lib/strata/packs/qwen4-35b-a3b-unbound-q4_k_m-paired/tokenizer";
@@ -393,10 +460,11 @@ in
       ];
       description = lib.mdDoc ''
         The host's engine arguments (`strata --help`, or the run config of
-        `strata launch`). The module prepends the selected variant's manifest
-        path arguments (`--pack`, `--native`, `--native-dense-gguf`,
+        `strata launch`). For the Qwen4 variants the module prepends the
+        selected variant's manifest path arguments (`--pack`, `--native`,
         `--ple-gguf`, `--expert-profile`) and appends `--max-context` from
-        {option}`maxContext`.
+        {option}`maxContext`; for the nemochonk variants it prepends the
+        variant's `--model`/`--dmtp5`/`--vision` and appends `--ctx`.
       '';
     };
 
@@ -441,7 +509,8 @@ in
         start (window, confidence and the block-input tap included) and reads
         the pack from the state directory's `dflash2/` — the folder it derives
         from the manifest's `--pack`. The stock Terminal drops HIP for the
-        Qwen4 GGUF packs; the fork's Terminal keeps it.
+        Qwen4 GGUF packs; the fork's Terminal keeps it. Qwen4 variants only: the
+        nemochonk engine drafts with its own DMTP-5 sidecar.
       '';
     };
 
@@ -477,7 +546,8 @@ in
         adaptive tier counted into it every minute, so each start begins where
         the last ended. The service seeds the file from the variant's static
         profile before the first start (the engine exits 1 on an --expert-profile
-        it cannot read). Null keeps the static profile read-only.
+        it cannot read). Null keeps the static profile read-only. Qwen4
+        variants only: the nemochonk engine has no expert profile.
       '';
     };
 
@@ -585,11 +655,16 @@ in
         # The selected variant's manifest fixes these; a host only overrides what
         # it wants to differ.
         modelName = lib.mkDefault selectedModel.model.name;
-        tokenizer = lib.mkDefault "${stateDir}/${selectedModel.model.packDir}/tokenizer";
-        arch = lib.mkDefault selectedModel.model.arch;
+        modelDisplayName = lib.mkDefault (selectedModel.model.displayName or selectedModel.model.name);
+        thinkingLevels = lib.mkDefault (selectedModel.model.thinkingLevels or { });
+        tokenizer = lib.mkDefault (
+          if isNemochonk then "${stateDir}/${selectedModel.model.tokenizerDir}"
+          else "${stateDir}/${selectedModel.model.packDir}/tokenizer"
+        );
+        arch = lib.mkDefault (selectedModel.model.arch or null);
         maxContext = lib.mkDefault selectedModel.model.maxContext;
-        vision.mmproj = lib.mkDefault "${modelDir}/${selectedModel.model.mmprojFile}";
-        vision.model = lib.mkDefault "${modelDir}/${selectedModel.model.trunk40File}";
+        vision.mmproj = lib.mkDefault (if isNemochonk then null else "${modelDir}/${selectedModel.model.mmprojFile}");
+        vision.model = lib.mkDefault (if isNemochonk then null else "${modelDir}/${selectedModel.model.trunk40File}");
       };
     };
 
@@ -626,14 +701,14 @@ in
 
     assertions = [
       {
-        assertion = cfg.vision.enable -> cfg.vision.mmproj != null && cfg.vision.model != null;
+        assertion = !isNemochonk -> cfg.vision.enable -> cfg.vision.mmproj != null && cfg.vision.model != null;
         message = "custom.strata: vision.enable needs vision.mmproj and vision.model.";
       }
     ];
 
     systemd.services.strata = {
       description = "Strata inference server";
-      documentation = [ "https://github.com/Niko1221/Strata" ];
+      documentation = [ "https://github.com/fgroo/NoTensorStrata" ];
       after = [ "network.target" ];
       wantedBy = lib.mkIf cfg.autoStart [ "multi-user.target" ];
 
@@ -724,7 +799,7 @@ in
     # target — it downloads tens of GiB and should be run on purpose.
     systemd.services.strata-model-fetch = lib.mkIf cfg.modelFetch.enable {
       description = "Fetch and prepare the Strata model into ${stateDir}";
-      documentation = [ "https://github.com/Niko1221/Strata" ];
+      documentation = [ "https://github.com/fgroo/NoTensorStrata" ];
       # The fetch runs as root, outside the server's namespace: aim it at the
       # persist mount (/var/lib/private/strata), not the service's view of the
       # StateDirectory. See the persistence note in the host's strata.nix.

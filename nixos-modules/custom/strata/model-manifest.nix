@@ -8,8 +8,10 @@
 # sha256, and the derived files are produced from these inputs by Strata's own
 # preparation tools, so each variant reproduces byte for byte.
 #
-# The two variants are keyed by the model name the API reports
-# ({option}`custom.strata.modelName`):
+# The variants are keyed by the model name the API reports
+# ({option}`custom.strata.modelName`): the two Qwen4-35B-A3B ones below, and the
+# fork's NemoChonk-Nano 95B-A7B (`nemochonk-nano-95b-a7b-ultra`, family
+# "nemochonk" — its own engine, .strata packs and env, no derived steps).
 #
 #   - qwen4-35b-a3b-ud-q4_k_xl: unsloth/Qwen4-35B-A3B-GGUF's UD-Q4_K_XL of the
 #     base model; revision e1bd2361 (main at pin time). The dynamic
@@ -74,6 +76,19 @@ in {
   qwen4-35b-a3b-ud-q4_k_xl = {
     model = {
       name = "qwen4-35b-a3b-ud-q4_k_xl";
+      displayName = "Qwen4 35B A3B";
+      # The thinking levels the server understands for this model, mapped to
+      # the effort value sent; null hides a level pi would otherwise offer.
+      # Qwen4's server takes off/low/high/xhigh and nothing else.
+      thinkingLevels = {
+        off = "off";
+        minimal = null;
+        low = "low";
+        medium = null;
+        high = "high";
+        xhigh = "xhigh";
+        max = null;
+      };
       quant = "UD-Q4_K_XL";
       arch = "qwen4exp_q4_lite";
       maxContext = 1048576;
@@ -118,6 +133,16 @@ in {
   qwen4-35b-a3b-unbound-q4_k_m-paired = {
     model = {
       name = "qwen4-35b-a3b-unbound-q4_k_m-paired";
+      displayName = "Qwen4 35B A3B";
+      thinkingLevels = {
+        off = "off";
+        minimal = null;
+        low = "low";
+        medium = null;
+        high = "high";
+        xhigh = "xhigh";
+        max = null;
+      };
       quant = "Q4_K_M-Paired";
       arch = "qwen4exp_q4_lite";
       maxContext = 1048576;
@@ -159,9 +184,130 @@ in {
     ];
   };
 
+  # Mistral 5 NemoChonk-Nano 95B-A7B (the fork's `nemochonk` family; the model
+  # list's other name for it). Not a Qwen4 shape: the fork serves it from its
+  # own engine (strata-nemochonk, the standalone HIP build of
+  # engine/src/nemochonk/hip) off the published .strata packs — the Ultra trunk,
+  # the DMTP-5 drafter sidecar and the Vision shard — plus the model's tokenizer
+  # (serve converts it to the directory it reads; tekken.json is the documented
+  # fallback source). The family's knobs go in as the variant's `env` (the
+  # launcher's own defaults from the fork's serve profile); the module merges
+  # them under the host's environment. No derived steps: the packs are the
+  # model, the fetch only downloads.
+  nemochonk-nano-95b-a7b-ultra = {
+    family = "nemochonk";
+
+    model = {
+      name = "nemochonk-nano-95b-a7b-ultra";
+      displayName = "Mistral 5 Nano 95B A7B";
+      # The fork's server aliases every level pi offers (minimal→low,
+      # medium→high, xhigh/max→max), so nothing is hidden.
+      thinkingLevels = {
+        off = "off";
+        minimal = "minimal";
+        low = "low";
+        medium = "medium";
+        high = "high";
+        xhigh = "xhigh";
+        max = "max";
+      };
+      # The trained maximum is 1048576 (nemochonk-1m); hosts may cap it lower.
+      maxContext = 524288;
+      dir = "models/nemochonk";
+      packFile = "NemoChonk-Nano-95B-A7B-Ultra.strata";
+      dmtp5File = "NemoChonk-Nano-95B-A7B-DMTP5.strata";
+      visionFile = "NemoChonk-Nano-95B-A7B-Vision.strata";
+      # The directory serve reads, generated at first start from the model's
+      # tokenizer sources (the fetch's files in `tokenizer/`, beside the pack):
+      # the converter refuses to write into a directory that holds the Hugging
+      # Face tokenizer.json, so the source folder and this one must differ.
+      tokenizerDir = "models/nemochonk/serve-tokenizer";
+    };
+
+    # The fork's serve profile env for the family (the launcher's defaults):
+    # q8_0 KV, DMTP-5 drafting at depth 5, the CPU-expert and admission knobs
+    # as measured. The host's environment overrides any of these.
+    env = {
+      STRATA_NEMOCHONK_SPEC_MTP = "1";
+      STRATA_NEMOCHONK_SPEC_MTP_GATE = "0.0";
+      STRATA_NEMOCHONK_MTP_HOT_EXPERTS = "256";
+      STRATA_NEMOCHONK_MTP_ROUTER_MODE = "1";
+      STRATA_NEMOCHONK_MTP_DEPTH = "5";
+      STRATA_NEMOCHONK_DRAFT_CUTOFF = "0.20";
+      STRATA_NEMOCHONK_SPEC_CPU_MISS = "1";
+      STRATA_NEMOCHONK_CPU_INT8 = "0";
+      STRATA_NEMOCHONK_EXPERT_INT8_MODE = "2";
+      STRATA_NEMOCHONK_HIP_LDS_TOKEN_BATCH = "1";
+      STRATA_NEMOCHONK_HIP_LDS_ROWS_PER_WARP = "2";
+      STRATA_NEMOCHONK_HIP_DEDUP = "1";
+      STRATA_NEMOCHONK_CPU_MAX_PINNED = "6";
+      STRATA_NEMOCHONK_PROMO_BUDGET = "2";
+      STRATA_NEMOCHONK_ADMIT_MARGIN = "1.15";
+      STRATA_NEMOCHONK_KV_TYPE = "q8_0";
+    };
+
+    files = [
+      {
+        id = "ultraPack";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "NemoChonk-Nano-95B-A7B-Ultra.strata";
+        sha256 = "ee07f145f15acf958082bae3028c328d13b88d1acc2140597dc1cffc2c84eb1c";
+        size = 50699124736;
+        dest = "models/nemochonk/NemoChonk-Nano-95B-A7B-Ultra.strata";
+      }
+      {
+        id = "dmtp5";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "NemoChonk-Nano-95B-A7B-DMTP5.strata";
+        sha256 = "af6e03223b72cf7533fee38bd378751f35c94bb081b6051ea75d68ab227aa86a";
+        size = 1075544064;
+        dest = "models/nemochonk/NemoChonk-Nano-95B-A7B-DMTP5.strata";
+      }
+      {
+        id = "vision";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "NemoChonk-Nano-95B-A7B-Vision.strata";
+        sha256 = "61441ddcea8bba6e78495407f3e85ce6b2d04b9c15a16012b664d32c4b7259bf";
+        size = 1742110720;
+        dest = "models/nemochonk/NemoChonk-Nano-95B-A7B-Vision.strata";
+      }
+      {
+        id = "tokenizerJson";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "tokenizer/tokenizer.json";
+        sha256 = "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3";
+        size = 22176222;
+        dest = "models/nemochonk/tokenizer/tokenizer.json";
+      }
+      {
+        id = "chatTemplate";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "tokenizer/chat_template.jinja";
+        sha256 = "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093";
+        size = 3117;
+        dest = "models/nemochonk/tokenizer/chat_template.jinja";
+      }
+      {
+        id = "tekken";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "tokenizer/tekken.json";
+        sha256 = "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c";
+        size = 33528416;
+        dest = "models/nemochonk/tokenizer/tekken.json";
+      }
+    ];
+  };
+
   # The variant-independent pieces: the downloads every variant reuses — the
   # PLE n-gram table (the base model's; Strata reads it from the separate Q8_0
-  # file). The module merges these with the selected variant's own files.
+  # file). The module merges these with the selected variant's own files, for
+  # the Qwen4 variants only (the nemochonk variant lists its own files in full).
   shared = {
     files = [
       {

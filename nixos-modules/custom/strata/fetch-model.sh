@@ -1,24 +1,25 @@
 #! /usr/bin/env bash
 # Fetch and prepare the selected Strata model variant into the state directory.
 # The manifest is the one {option}`custom.strata.modelVariant`
-# picks (model-manifest.nix); the module merges it with the shared downloads.
-# Loaded by custom.strata.modelFetch.package (writeShellApplication), which
-# prepends the exports for STRATA_MODEL_MANIFEST and STRATA_MODEL_TARGET.
+# picks (model-manifest.nix); the module merges it with the shared downloads
+# (Qwen4 variants only) and stamps the variant's family into it. Loaded by
+# custom.strata.modelFetch.package (writeShellApplication), which prepends the
+# exports for STRATA_MODEL_MANIFEST and STRATA_MODEL_TARGET.
 #
 # Everything is pinned: each download is checked against the manifest's sha256
 # and size, and the derived files are built by Strata's own preparation tools
 # from those downloads. Re-running is safe — a file that already verifies is
 # skipped, so an interrupted run (or a partial one) resumes where it left off.
 #
-# Layout produced (matches the paths the service's run config points at; the
-# file names come from the manifest):
+# The Qwen4 family's derived steps (the manifest's family is "qwen4"):
 #   <target>/models/qwen4-35b-a3b/
 #     <variant shard 1>.gguf                             raw shard 1 (download)
 #     <variant mmproj>.gguf                              vision encoder (download)
 #     Qwen4-35B-A3B-PLE-Q8_0.gguf                       PLE table     (download, shared)
 #     trunk40-<variant>.gguf                             trunk view    (derived, from shard 1)
-#     mtp-rt-<variant>-blk40/                            MTP runtime   (derived, from blk.40 of the
-#                                                      trunk source; the directory name is the
+#     mtp-from-shard.gguf                                the in-file blk.40 draft layer as a sidecar
+#     mtp-rt-<variant>-blk40/                            MTP runtime   (derived, from the sidecar;
+#                                                      the directory name is the
 #                                                      manifest's model.mtpRtDir)
 #                         + draft_vocab.bin (the English/code draft subset, copied)
 #     expert-profile-40x256-q4_k_xl.bin                 profile       (derived, shared)
@@ -27,9 +28,14 @@
 #   <target>/dflash2/dflash2-q4-q4.pack                 DFlash2 drafter pack (derived,
 #                         from the shared RadixArk checkpoint download; the service
 #                         names it with --draft-model when drafting = "dflash2")
+#
+# The nemochonk family's files are the model itself (the fork's .strata packs
+# and the model's tokenizer sources); its only derived step is the serve
+# tokenizer, converted from those sources.
 
 manifest="${STRATA_MODEL_MANIFEST:?STRATA_MODEL_MANIFEST is not set}"
 target="${STRATA_MODEL_TARGET:-/var/lib/strata}"
+family="$(jq -r '.family // "qwen4"' "$manifest")"
 
 log() { printf 'strata-fetch: %s\n' "$*"; }
 die() { printf 'strata-fetch: error: %s\n' "$*" >&2; exit 1; }
@@ -93,7 +99,30 @@ while [ "$i" -lt "$n_files" ]; do
   i=$((i + 1))
 done
 
-# --- paths the derived steps use --------------------------------------------
+# --- paths the derived steps use (Qwen4 family) ------------------------------
+
+if [ "$family" != "qwen4" ]; then
+  log "family $family: the files are the model, nothing to derive"
+  # The tokenizer serve reads is derived from the model's tokenizer sources
+  # beside the pack. The converter refuses to write into a directory that holds
+  # the Hugging Face tokenizer.json, so the sources and the output are two
+  # directories (models/nemochonk/tokenizer -> models/nemochonk/serve-tokenizer).
+  if [ "$family" = "nemochonk" ] && command -v strata-nemochonk-tokenizer >/dev/null 2>&1; then
+    tok_src="$target/models/nemochonk/tokenizer"
+    tok_out="$target/models/nemochonk/serve-tokenizer"
+    if [ -f "$tok_out/vocab.json" ]; then
+      log "tokenizer: already present"
+    else
+      log "tokenizer: converting the model's tokenizer sources"
+      strata-nemochonk-tokenizer --dir "$tok_src" --out "$tok_out"
+      ok_file "$tok_out/vocab.json" || die "tokenizer: conversion produced no vocab.json"
+    fi
+  fi
+  log "making the model files world-readable"
+  chmod -R a+rX "$target/models"
+  log "done — $target is ready; start the service with: systemctl start strata"
+  exit 0
+fi
 
 dest_of() { jq -r ".files[] | select(.id == \"$1\") | .dest" "$manifest"; }
 
@@ -160,11 +189,15 @@ if ok_file "$mtp_rt/dense.bin" && ok_file "$mtp_rt/experts.bin"; then
 else
   log "mtp-rt: packing the blk.40 draft layer out of the trunk source"
   # The file carries its draft layer as blk.40 (Q4_0, Q4_K or Q5_K experts,
-  # gate == up, untouched by any gate/up alignment); --experts native packs it
-  # as it is
-  # (the route upstream's setup takes for mtp_in_file builds — no sidecar
-  # download).
-  strata-qwen4-mtp-rt --gguf "$trunk_src" --out "$mtp_rt" --experts native
+  # gate == up, untouched by any gate/up alignment). The fork splits it out as
+  # the drafter's sidecar and packs that (the tool takes the quant's own expert
+  # types as they are); upstream packs the trunk's blk.40 directly.
+  if command -v strata-mtp-qwen4-rt >/dev/null 2>&1; then
+    strata-qwen4-split --gguf "$trunk_src" --mtp-out "$mdir/mtp-from-shard.gguf"
+    strata-mtp-qwen4-rt --gguf "$mdir/mtp-from-shard.gguf" --out "$mtp_rt"
+  else
+    strata-qwen4-mtp-rt --gguf "$trunk_src" --out "$mtp_rt" --experts native
+  fi
   ok_file "$mtp_rt/dense.bin" || die "mtp-rt: produced no dense.bin"
   ok_file "$mtp_rt/experts.bin" || die "mtp-rt: produced no experts.bin"
 fi
@@ -204,13 +237,22 @@ if ok_sha "$profile" "$profile_sha"; then
   log "profile: already present"
 else
   log "profile: writing the uniform expert profile"
-  strata-write-profile "$profile" "$profile_layers" "$profile_experts"
+  # The fork's make_profile.py ranks every pair with no base; upstream's
+  # write-profile generates the deterministic uniform profile directly.
+  if command -v strata-make-profile >/dev/null 2>&1; then
+    strata-make-profile --no-base --n-layer "$profile_layers" --n-expert "$profile_experts" --out "$profile"
+  else
+    strata-write-profile "$profile" "$profile_layers" "$profile_experts"
+  fi
   ok_sha "$profile" "$profile_sha" || die "profile: checksum mismatch after generation"
 fi
 
 # --- finish ------------------------------------------------------------------
 
 log "making the model files world-readable"
-chmod -R a+rX "$target/models" "$target/packs" "$target/dflash2"
+chmod -R a+rX "$target/models"
+for d in packs dflash2; do
+  [ -d "$target/$d" ] && chmod -R a+rX "$target/$d"
+done
 
 log "done — $target is ready; start the service with: systemctl start strata"
