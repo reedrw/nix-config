@@ -1,7 +1,9 @@
 # Strata's Terminal: the `strata` command, which sets up a model, serves it and
 # watches it. Also the model preparation tools the fetch service runs
-# (strata-qwen4-split, strata-iq-pack, strata-qwen4-mtp-rt, strata-dflash2-pack,
-# strata-write-profile): wrappers over the scripts in terminal/tools/.
+# (strata-qwen4-split, strata-iq-pack, strata-dflash2-pack, and the MTP-runtime
+# and expert-profile writers): wrappers over the scripts in terminal/tools/. The
+# tools are plain Python over numpy and Strata's own GGUF reader, so they need
+# no vendored gguf-py beside the installed tree.
 #
 # The service runs `strata serve --profile <config.json>`; the engine and the
 # picture reader come from the generated config, so this package carries no
@@ -40,16 +42,6 @@ let
     tqdm
     zstandard
   ]);
-
-  # The preparation tools the model fetch runs: each wraps a script in
-  # terminal/tools/ (plain Python over the Strata source, needing numpy and
-  # regex).
-  prepTools = [
-    { name = "strata-qwen4-split"; script = "qwen4_split_gguf.py"; }
-    { name = "strata-iq-pack"; script = "iq_pack.py"; }
-    { name = "strata-qwen4-mtp-rt"; script = "qwen4_mtp_rt.py"; }
-    { name = "strata-dflash2-pack"; script = "dflash2_pack.py"; }
-  ];
 in
 stdenv.mkDerivation {
   pname = "strata";
@@ -94,16 +86,29 @@ stdenv.mkDerivation {
     fi
     STRATA-ZSH-TAIL
 
-    ${lib.concatMapStringsSep "\n" (t: ''
-      makeWrapper ${lib.getExe python} $out/bin/${t.name} \
-        --add-flags "$out/share/strata/tools/${t.script}"
-    '') prepTools}
+    # The preparation tools the model fetch runs: each wraps a script in
+    # terminal/tools/. Upstream and the RDNA fork carry different names for the
+    # MTP runtime and the expert profile writer; wrap whichever the tree has, so
+    # the package is correct against either source.
+    wrap_tool() {
+      [ -f "tools/$2" ] || return 0
+      makeWrapper ${lib.getExe python} $out/bin/$1 --add-flags "$out/share/strata/tools/$2"
+    }
+    wrap_tool strata-qwen4-split qwen4_split_gguf.py
+    wrap_tool strata-iq-pack iq_pack.py
+    wrap_tool strata-dflash2-pack dflash2_pack.py
+    wrap_tool strata-mtp-qwen4-rt mtp_qwen4_rt.py
+    wrap_tool strata-qwen4-mtp-rt qwen4_mtp_rt.py
+    wrap_tool strata-make-profile make_profile.py
+    wrap_tool strata-nemochonk-tokenizer nemochonk_tokenizer.py
 
-    # The profile writer is not a shipped tool; it is the deterministic uniform
-    # profile `strata launch` generates for the Qwen4 packs. It needs the
-    # Terminal folder on the path to import strata_control.qwen4_family.
-    mkdir -p $out/lib
-    cat > $out/lib/strata-write-profile.py <<PYEOF
+    # The upstream profile writer is not a shipped tool; it is the deterministic
+    # uniform profile `strata launch` generates for the Qwen4 packs (the fork
+    # replaced it with tools/make_profile.py). It needs the Terminal folder on
+    # the path to import strata_control.qwen4_family.
+    if [ -f strata_control/qwen4_family.py ]; then
+      mkdir -p $out/lib
+      cat > $out/lib/strata-write-profile.py <<PYEOF
     import sys
 
     sys.path.insert(0, "$out/share/strata")
@@ -115,9 +120,9 @@ stdenv.mkDerivation {
 
     write_uniform_profile(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
     PYEOF
-
-    makeWrapper ${lib.getExe python} $out/bin/strata-write-profile \
-      --add-flags "$out/lib/strata-write-profile.py"
+      makeWrapper ${lib.getExe python} $out/bin/strata-write-profile \
+        --add-flags "$out/lib/strata-write-profile.py"
+    fi
   '';
 
   postFixup = ''

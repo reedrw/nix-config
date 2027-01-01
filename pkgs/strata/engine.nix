@@ -1,11 +1,14 @@
-# Strata's engine: the C++/HIP inference binary, compiled from Strata's source
-# for one AMD GPU target — the NixOS shape of the prebuilt download, linked
-# against ROCm (nixpkgs' by default), so the whole stack lives in the store
-# and survives garbage collection.
+# Strata's engine: the C++/HIP inference binary, compiled from the pinned
+# Strata tree (source.nix: upstream by default) for one AMD GPU target — the
+# NixOS shape of the prebuilt download, linked against ROCm (nixpkgs' by
+# default), so the whole stack lives in the store and survives garbage
+# collection. A host on other hardware overrides `src`/`version` with its own
+# fork (nixos-desktop pins NoTensorStrata for its RDNA2 card).
 #
-# The source and version are upstream Strata's; a fork is an overrideAttrs
-# (`src`, `version`). `gpuTargets` defaults to gfx1030, the RDNA2 card
-# nixos-desktop runs; other cards override it (Strata's docs/AMD_HIP.md).
+# `gpuTargets` defaults to gfx1030, the RDNA2 card nixos-desktop runs; other
+# cards override it. The RDNA fork names the q4_lite build's binary
+# strata-qwen4 and leaves a `strata` compat symlink beside it; upstream names
+# it `strata` directly — the install below takes `strata` either way.
 #
 # STRATA_GEOMETRY names the model shape the kernels are compiled for; the
 # Qwen4-35B-A3B IQ3/Q4 packs run on the q4_lite shape the trial measured.
@@ -26,7 +29,7 @@
 stdenv.mkDerivation {
   pname = "strata-engine";
   version = "0.1.93";
-  inherit source;
+  src = source;
   # The source is the whole Strata tree (a directory store path): the cmake
   # hook runs in a build/ directory inside its root, so the engine's
   # CMakeLists.txt is one level up, in engine/.
@@ -67,12 +70,23 @@ stdenv.mkDerivation {
     # (their own recipe) pass portable = false.
     (lib.cmakeBool "STRATA_PORTABLE" portable)
     (lib.cmakeBool "STRATA_BUILD_TESTS" false)
+    # The fork binds HIP binaries hermetically to a pinned TheRock tree by
+    # default; under nix the store path is the hermeticity (autoPatchelfHook
+    # writes the run paths), and the binding's link-time --no-default-config
+    # would drop the clang cfg that locates the GCC prefix. Off by default;
+    # a host that wants the bundle layout re-enables it.
+    (lib.cmakeBool "STRATA_HERMETIC_ROCM" false)
     (lib.cmakeFeature "STRATA_GEOMETRY" geometry)
     (lib.cmakeFeature "CMAKE_BUILD_TYPE" "Release")
     (lib.cmakeFeature "CMAKE_HIP_ARCHITECTURES" (lib.concatStringsSep ";" gpuTargets))
-    # The HIP compiler comes from rocmPackages' clr (nixpkgs' ROCm by default);
-    # the host compiler stays stdenv's.
+    # The HIP compiler comes from rocmPackages' clr (nixpkgs' ROCm by default).
     (lib.cmakeFeature "CMAKE_HIP_COMPILER" "${rocmPackages.clr.hipClangPath}/clang++")
+    # The fork's tree force-includes the HIP bf16 shim into every C++ TU, and
+    # the shim's headers need clang's __builtin_elementwise_* — so C and C++
+    # come from the same ROCm clang as the HIP compiler (the fork's own build
+    # does the same).
+    (lib.cmakeFeature "CMAKE_C_COMPILER" "${rocmPackages.clr.hipClangPath}/clang")
+    (lib.cmakeFeature "CMAKE_CXX_COMPILER" "${rocmPackages.clr.hipClangPath}/clang++")
   ] ++ extraCmakeFlags;
   ninjaFlags = [ "strata" ];
 
