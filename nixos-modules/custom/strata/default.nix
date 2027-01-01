@@ -310,14 +310,15 @@ in
 
     modelVariant = lib.mkOption {
       type = lib.types.enum (builtins.attrNames modelVariants);
-      default = "unbound";
-      example = "swift";
+      default = "qwen4-35b-a3b-ud-q4_k_xl";
+      example = "qwen4-35b-a3b-unbound-q4_k_m-paired";
       description = lib.mdDoc ''
         Which model variant to serve and fetch: a key of the module's `models`
-        attrset (see ./model-manifest.nix). Every variant is the same
-        Qwen4-35B-A3B shape at RCO-IQ3_XXS; the variant picks the trunk GGUF,
-        the expert-index pack, the MTP runtime and the vision encoder, and the
-        fetch script downloads that variant's pins.
+        attrset (see ./model-manifest.nix); the keys are the model names the
+        API reports. Every variant is the same Qwen4-35B-A3B shape; the
+        variant picks the quantization and the trunk GGUF, the expert-index
+        pack, the MTP runtime and the vision encoder, and the fetch script
+        downloads that variant's pins.
       '';
     };
 
@@ -367,7 +368,7 @@ in
 
     modelName = lib.mkOption {
       type = lib.types.str;
-      example = "qwen4-35b-a3b-gsq-rco-iq3_xxs";
+      example = "qwen4-35b-a3b-unbound-q4_k_m-paired";
       description = lib.mdDoc ''
         The model id the API reports. Defaults to the selected
         {option}`modelVariant`'s manifest name.
@@ -376,7 +377,7 @@ in
 
     tokenizer = lib.mkOption {
       type = lib.types.str;
-      example = "/var/lib/strata/packs/qwen4-35b-a3b-gsq-rco-iq3_xxs/tokenizer";
+      example = "/var/lib/strata/packs/qwen4-35b-a3b-unbound-q4_k_m-paired/tokenizer";
       description = lib.mdDoc ''
         The pack's tokenizer directory. Defaults to the selected variant's
         manifest pack directory.

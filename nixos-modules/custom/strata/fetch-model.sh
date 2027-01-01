@@ -1,6 +1,6 @@
 #! /usr/bin/env bash
-# Fetch and prepare the selected Strata IQ3 model variant into the state
-# directory. The manifest is the one {option}`custom.strata.modelVariant`
+# Fetch and prepare the selected Strata model variant into the state directory.
+# The manifest is the one {option}`custom.strata.modelVariant`
 # picks (model-manifest.nix); the module merges it with the shared downloads.
 # Loaded by custom.strata.modelFetch.package (writeShellApplication), which
 # prepends the exports for STRATA_MODEL_MANIFEST and STRATA_MODEL_TARGET.
@@ -113,11 +113,12 @@ mtp_rt="$mdir/$(jq -r '.model.mtpRtDir // "mtp-rt-blk40"' "$manifest")"
 
 # --- derived: the trunk source ----------------------------------------------
 
-# Every variant's RCO-IQ3_XXS quantization matches gate and up types on every
-# layer, so there is nothing for llama-quantize to realign and the trunk view
-# is split from shard 1 directly (shard 2, the PLE n-gram table, is not
-# downloaded at all). A manifest that ever needs the gate/up alignment step
-# would re-add an align block and the llama-quantize branch here.
+# Every variant's quantization matches gate and up types on every layer (each
+# checked against its pinned shard), so there is nothing for llama-quantize to
+# realign and the trunk view is split from shard 1 directly (shard 2, the PLE
+# n-gram table, is not downloaded at all). A manifest that ever needs the
+# gate/up alignment step would re-add an align block and the llama-quantize
+# branch here.
 trunk_src="$shard1"
 
 # --- derived: the 40-block trunk view (the engine's --native) ---------------
@@ -158,9 +159,11 @@ if ok_file "$mtp_rt/dense.bin" && ok_file "$mtp_rt/experts.bin"; then
   log "mtp-rt: already present"
 else
   log "mtp-rt: packing the blk.40 draft layer out of the trunk source"
-  # The file carries its draft layer as blk.40 (Q4_K, gate == up, untouched by
-  # any gate/up alignment); --experts native packs it as it is (the route
-  # upstream's setup takes for mtp_in_file builds — no sidecar download).
+  # The file carries its draft layer as blk.40 (Q4_0, Q4_K or Q5_K experts,
+  # gate == up, untouched by any gate/up alignment); --experts native packs it
+  # as it is
+  # (the route upstream's setup takes for mtp_in_file builds — no sidecar
+  # download).
   strata-qwen4-mtp-rt --gguf "$trunk_src" --out "$mtp_rt" --experts native
   ok_file "$mtp_rt/dense.bin" || die "mtp-rt: produced no dense.bin"
   ok_file "$mtp_rt/experts.bin" || die "mtp-rt: produced no experts.bin"

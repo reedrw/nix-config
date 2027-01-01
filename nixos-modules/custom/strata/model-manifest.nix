@@ -8,38 +8,38 @@
 # sha256, and the derived files are produced from these inputs by Strata's own
 # preparation tools, so each variant reproduces byte for byte.
 #
-# All three variants are the same Qwen4-35B-A3B shape at RCO-IQ3_XXS — the
-# 3-bit size class the runs have used — differing only in the trunk GGUF they
-# are quantized from:
+# The two variants are keyed by the model name the API reports
+# ({option}`custom.strata.modelName`):
 #
-#   - unbound: nokeepai/Qwen4-35B-A3B-Unbound-GGUF's RCO-IQ3_XXS of Qwen4
-#     Unbound 2.0 (the uncensored fine-tune; Apache-2.0). Revision b2ee9424
-#     (main at pin time; the repo's v2.0 release content); pins are the HF
-#     tree API's, cross-checked against the repo's MANIFEST.tsv.
-#   - swift: ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF's GSQ-RCO IQ3_XXS of the
-#     Swift fine-tune (the reasoning-efficiency fine-tune that cuts thinking
-#     tokens); revision 7c3e26bf.
-#   - base: ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF's GSQ-RCO IQ3_XXS of the
-#     base model; revision 38e9fe26.
+#   - qwen4-35b-a3b-ud-q4_k_xl: unsloth/Qwen4-35B-A3B-GGUF's UD-Q4_K_XL of the
+#     base model; revision e1bd2361 (main at pin time). The dynamic
+#     quantization keeps the attention and small projections at Q8_0 and
+#     quantizes the routed experts Q4_K–Q6_K by layer; the pinned shard's
+#     header reports zero mismatched gate/up pairs.
+#   - qwen4-35b-a3b-unbound-q4_k_m-paired:
+#     nokeepai/Qwen4-35B-A3B-Unbound-GGUF's Q4_K_M-Paired of Qwen4 Unbound 2.0
+#     (the uncensored fine-tune; Apache-2.0); revision 3da7f9fd (main at pin
+#     time). The repo's plain Q4_K_M differs between the gate and up types on
+#     11 blocks (its layouts/Q4_K_M.txt), which iq_pack refuses; the -Paired
+#     build matches them on every block (layouts/Q4_K_M-Paired.txt).
 #
-# Each variant carries the same 911-tensor layout (40 trunk blocks + the
+# Both variants carry the same 911-tensor layout (40 trunk blocks + the
 # in-file blk.40 MTP block; split.tensors.count 912 — the PLE n-gram table is
-# shard 2's one tensor), and none needs the gate/up alignment step: RCO-IQ3_XXS
-# matches gate and up types on every layer of all three (the repos'
-# tensor-allocation files; the engine's own intake tool, run against the pinned
-# revisions, reports zero mismatched pairs for the nokeepai file). So `align`
-# is absent everywhere and the trunk view is split straight from shard 1; shard
-# 2 (the 11.52 GB PLE n-gram table) is not downloaded — it was only needed
-# whole by llama-quantize, and Strata reads the PLE table from the separate
-# Q8_0 download (byte-identical across runs, same sha).
+# shard 2's one tensor), and neither needs the gate/up alignment step: every
+# variant's quantization matches gate and up types on every layer (a header
+# parse of the pinned unsloth shard reports none; the Q4_K_M-Paired layout
+# file lists matched types on every block and the pinned shard packs clean).
+# So `align` is absent everywhere and the trunk view is split straight from
+# shard 1; shard 2 (the PLE n-gram table) is not downloaded — it was only
+# needed whole by llama-quantize, and Strata reads the PLE table from the
+# separate Q8_0 download (byte-identical across runs, same sha).
 #
-# The draft layer is blk.40 inside shard 1 (Q4_K, gate == up — the
-# native-experts route's requirement); no sidecar download.
+# The draft layer is blk.40 inside shard 1 (Q4_0, Q4_K or Q5_K experts, gate ==
+# up — the native-experts route's requirement); no sidecar download.
 # qwen4_mtp_rt.py --experts native packs it into the variant's mtpRtDir.
 #
-# The vision encoder is each repo's own mmproj-BF16. The swift and base repos
-# carry a byte-identical one (same LFS sha), so both point at the same
-# destination under the model directory and only the first fetch downloads it.
+# The vision encoder is each repo's own mmproj-BF16, each under its own
+# destination in the model directory.
 #
 # The expert profile is not a download — the deterministic uniform profile
 # qwen4_family.write_uniform_profile generates; every variant uses the same
@@ -67,46 +67,66 @@ let
     mv ./template.jinja $out
   '';
 in {
-  unbound = {
+  qwen4-35b-a3b-ud-q4_k_xl = {
     model = {
-      # The model id the API reports ({option}`custom.strata.modelName`).
-      name = "qwen4-35b-a3b-unbound-rco-iq3_xxs";
-      quant = "IQ3_XXS";
-      # The model shape the server's engine-argument path picks
-      # ({option}`custom.strata.arch`).
+      name = "qwen4-35b-a3b-ud-q4_k_xl";
+      quant = "UD-Q4_K_XL";
       arch = "qwen4exp_q4_lite";
-      # Directory under the state dir holding the model's files. The same
-      # directory for every variant: the PLE table and the expert profile are
-      # shared, and each variant's files sit beside the others under their own
-      # names.
       dir = "models/qwen4-35b-a3b";
-      # The trunk-only GGUF the engine loads as --native / --native-dense-gguf,
-      # split out of shard 1 (40 trunk blocks; the in-file blk.40 MTP block is
-      # dropped — it feeds the drafter runtime instead).
-      trunk40File = "trunk40-UNBOUND-RCO-IQ3_XXS.gguf";
-      trunk40Size = 15051128096;
-      # The iq_pack build directory the engine loads as --pack (carries the
-      # tokenizer/ the service points {option}`tokenizer` at).
-      packDir = "packs/qwen4-35b-a3b-unbound-rco-iq3_xxs-v2";
-      # The MTP drafter runtime directory (qwen4_mtp_rt.py --experts native
-      # output; the service points --mtp at it). Named per trunk so a re-run
-      # cannot reuse another trunk's runtime.
-      mtpRtDir = "mtp-rt-unbound-blk40-v2";
-      # The vision encoder file under dir ({option}`vision`'s mmproj).
-      mmprojFile = "mmproj-unbound-BF16.gguf";
-      # The uniform expert profile the engine loads as --expert-profile.
+      trunk40File = "trunk40-UNSLOTH-UD-Q4_K_XL.gguf";
+      trunk40Size = 24502672512;
+      packDir = "packs/qwen4-35b-a3b-unsloth-ud-q4_k_xl";
+      mtpRtDir = "mtp-rt-unsloth-blk40-v2";
+      mmprojFile = "mmproj-unsloth-BF16.gguf";
       profileFile = "expert-profile-40x256-q4_k_xl.bin";
       profileLayers = 40;
       profileExperts = 256;
       profileSize = 81944;
       profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
-      # The DFlash2 drafter pack the service names with --draft-model when
-      # drafting = "dflash2"; the fetch script builds it from the shared
-      # RadixArk checkpoint download (see shared.files).
       dflash2Pack = "dflash2/dflash2-q4-q4.pack";
-      # No align block: RCO-IQ3_XXS carries matched gate/up types on every
-      # layer (see the header comment), so there is nothing for llama-quantize
-      # to fix and the trunk view comes from shard 1 directly.
+    };
+
+    chatTemplate = sanitizedTemplate;
+
+    files = [
+      {
+        id = "trunkShard1";
+        repo = "unsloth/Qwen4-35B-A3B-GGUF";
+        rev = "e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda";
+        path = "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf";
+        sha256 = "a890a0e126b81d9718d67d35f848c6e92d63d25e34984d4d2d663cedb40fd9ce";
+        size = 25096552544;
+        dest = "models/qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf";
+      }
+      {
+        id = "mmproj";
+        repo = "unsloth/Qwen4-35B-A3B-GGUF";
+        rev = "e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda";
+        path = "mmproj-BF16.gguf";
+        sha256 = "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e";
+        size = 902822144;
+        dest = "models/qwen4-35b-a3b/mmproj-unsloth-BF16.gguf";
+      }
+    ];
+  };
+
+  qwen4-35b-a3b-unbound-q4_k_m-paired = {
+    model = {
+      name = "qwen4-35b-a3b-unbound-q4_k_m-paired";
+      quant = "Q4_K_M-Paired";
+      arch = "qwen4exp_q4_lite";
+      dir = "models/qwen4-35b-a3b";
+      trunk40File = "trunk40-UNBOUND-Q4_K_M-PAIRED.gguf";
+      trunk40Size = 23498153248;
+      packDir = "packs/qwen4-35b-a3b-unbound-q4_k_m-paired";
+      mtpRtDir = "mtp-rt-unbound-q4_k_m-paired-blk40";
+      mmprojFile = "mmproj-unbound-BF16.gguf";
+      profileFile = "expert-profile-40x256-q4_k_xl.bin";
+      profileLayers = 40;
+      profileExperts = 256;
+      profileSize = 81944;
+      profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
+      dflash2Pack = "dflash2/dflash2-q4-q4.pack";
     };
 
     chatTemplate = sanitizedTemplate;
@@ -115,113 +135,20 @@ in {
       {
         id = "trunkShard1";
         repo = "nokeepai/Qwen4-35B-A3B-Unbound-GGUF";
-        rev = "b2ee9424ddd4a7fba9860d5cf76ce3efad6fba6a";
-        path = "RCO-IQ3_XXS/Qwen4-35B-A3B-Unbound-RCO-IQ3_XXS-00001-of-00002.gguf";
-        # The pins are the HF tree API's (size + LFS SHA-256); the fetch
-        # verifies them after download.
-        sha256 = "8b3012235fef234ce073292cbfff11ca6b153d0dc2ad52a93c09ed621c7ea286";
-        size = 15537914112;
-        dest = "models/qwen4-35b-a3b/Qwen4-35B-A3B-Unbound-RCO-IQ3_XXS-00001-of-00002.gguf";
+        rev = "3da7f9fd95397400b7971529408fd4bfa794a2a6";
+        path = "Q4_K_M-Paired/Qwen4-35B-A3B-Unbound-Q4_K_M-Paired-00001-of-00002.gguf";
+        sha256 = "039a69fb9fb8f6a915cbe1bc05d150fef00d95131bdeee7f1fb6776aa0c8b827";
+        size = 23984939264;
+        dest = "models/qwen4-35b-a3b/Qwen4-35B-A3B-Unbound-Q4_K_M-Paired-00001-of-00002.gguf";
       }
       {
         id = "mmproj";
         repo = "nokeepai/Qwen4-35B-A3B-Unbound-GGUF";
-        rev = "b2ee9424ddd4a7fba9860d5cf76ce3efad6fba6a";
+        rev = "3da7f9fd95397400b7971529408fd4bfa794a2a6";
         path = "mmproj-BF16.gguf";
         sha256 = "ad8175a6a4686560ecae30b82e1895525329eccd14ff7f798acbfb345ead4af7";
         size = 902821920;
         dest = "models/qwen4-35b-a3b/mmproj-unbound-BF16.gguf";
-      }
-    ];
-  };
-
-  swift = {
-    model = {
-      name = "qwen4-35b-a3b-swift-gsq-rco-iq3_xxs";
-      quant = "IQ3_XXS";
-      arch = "qwen4exp_q4_lite";
-      dir = "models/qwen4-35b-a3b";
-      trunk40File = "trunk40-SWIFT-RCO-IQ3_XXS.gguf";
-      trunk40Size = 15051128064;
-      packDir = "packs/qwen4-35b-a3b-swift-gsq-rco-iq3_xxs";
-      mtpRtDir = "mtp-rt-swift-blk40-v2";
-      mmprojFile = "mmproj-gsq-BF16.gguf";
-      profileFile = "expert-profile-40x256-q4_k_xl.bin";
-      profileLayers = 40;
-      profileExperts = 256;
-      profileSize = 81944;
-      profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
-      dflash2Pack = "dflash2/dflash2-q4-q4.pack";
-    };
-
-    chatTemplate = sanitizedTemplate;
-
-    files = [
-      {
-        id = "trunkShard1";
-        repo = "ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF";
-        rev = "7c3e26bf91a5d7614306330505bbfb381cc55022";
-        path = "Swift-Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf";
-        sha256 = "f16bc2bd2fec98d1b9157920e7d02cd7aa7aa5f6d7fa950d97e5a02ca3ec1a8c";
-        size = 15537914080;
-        dest = "models/qwen4-35b-a3b/Swift-Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf";
-      }
-      {
-        id = "mmproj";
-        repo = "ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF";
-        rev = "7c3e26bf91a5d7614306330505bbfb381cc55022";
-        path = "mmproj-Qwen4-35B-A3B-BF16.gguf";
-        # Byte-identical to the base repo's mmproj (same LFS sha); both
-        # variants point at the same destination, so only the first fetch
-        # downloads it.
-        sha256 = "93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a";
-        size = 902822048;
-        dest = "models/qwen4-35b-a3b/mmproj-gsq-BF16.gguf";
-      }
-    ];
-  };
-
-  base = {
-    model = {
-      name = "qwen4-35b-a3b-gsq-rco-iq3_xxs";
-      quant = "IQ3_XXS";
-      arch = "qwen4exp_q4_lite";
-      dir = "models/qwen4-35b-a3b";
-      trunk40File = "trunk40-BASE-RCO-IQ3_XXS.gguf";
-      trunk40Size = 15051128128;
-      packDir = "packs/qwen4-35b-a3b-gsq-rco-iq3_xxs";
-      mtpRtDir = "mtp-rt-base-blk40-v2";
-      mmprojFile = "mmproj-gsq-BF16.gguf";
-      profileFile = "expert-profile-40x256-q4_k_xl.bin";
-      profileLayers = 40;
-      profileExperts = 256;
-      profileSize = 81944;
-      profileSha256 = "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c";
-      dflash2Pack = "dflash2/dflash2-q4-q4.pack";
-    };
-
-    chatTemplate = sanitizedTemplate;
-
-    files = [
-      {
-        id = "trunkShard1";
-        repo = "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF";
-        rev = "38e9fe264223145a2c0b52e77d569da0a1161e9f";
-        path = "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf";
-        sha256 = "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033";
-        size = 15537914144;
-        dest = "models/qwen4-35b-a3b/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf";
-      }
-      {
-        id = "mmproj";
-        repo = "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF";
-        rev = "38e9fe264223145a2c0b52e77d569da0a1161e9f";
-        path = "mmproj-Qwen4-35B-A3B-BF16.gguf";
-        # Byte-identical to the swift repo's mmproj (same LFS sha); both
-        # variants point at the same destination.
-        sha256 = "93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a";
-        size = 902822048;
-        dest = "models/qwen4-35b-a3b/mmproj-gsq-BF16.gguf";
       }
     ];
   };
