@@ -246,7 +246,9 @@ let
     # Pi's version, not Pi-Bolt's: the changelog shown is Pi's.
     lastChangelogVersion = pkgs.pi-bolt.piVersion;
     defaultProvider = "strata";
-    defaultModel = "qwen4-35b-a3b";
+    # The model the service actually serves: the id and display name track the
+    # selected variant (see custom.strata.modelName / modelDisplayName).
+    defaultModel = hosts.nixos-desktop.config.custom.strata.modelName;
     defaultThinkingLevel = "xhigh";
     theme = "stylix";
     tuiMode = "fullscreen";
@@ -344,21 +346,13 @@ in
             apiKey = "strata";
             models = [
               {
-                id = "qwen4-35b-a3b";
-                name = "Qwen4 35B A3B";
+                id = hosts.nixos-desktop.config.custom.strata.modelName;
+                name = hosts.nixos-desktop.config.custom.strata.modelDisplayName;
                 reasoning = true;
-                # The server only understands off/low/high/xhigh for this
-                # model; null hides pi's extra levels instead of aliasing
-                # them onto the nearest supported one.
-                thinkingLevelMap = {
-                  off = "off";
-                  minimal = null;
-                  low = "low";
-                  medium = null;
-                  high = "high";
-                  xhigh = "xhigh";
-                  max = null;
-                };
+                # The levels the served model's server understands, and the
+                # effort value each maps to (null hides a level); per variant,
+                # from the manifest via custom.strata.thinkingLevels.
+                thinkingLevelMap = hosts.nixos-desktop.config.custom.strata.thinkingLevels;
                 input = [ "text" "image" ];
                 contextWindow = hosts.nixos-desktop.config.custom.strata.maxContext;
                 maxTokens = 32768;

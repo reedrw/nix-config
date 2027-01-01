@@ -12,7 +12,9 @@
 // keep-awake beacon re-stamps the server's idle baseline while pi is open.
 
 import { spawn } from "node:child_process";
+import { readFileSync, watch } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { agentDir, agentPath } from "./lib/agent-dir.ts";
 import {
 	STRATA_UNIT,
 	ensureStrataTelemetry,
@@ -377,12 +379,99 @@ function ensureLoadWatcher(): void {
 	(timer as any).unref?.();
 }
 
+// ── live model switch ───────────────────────────────────────
+//
+// A host-side model switch (modelConfigs' `active`, then ldp) repoints
+// ~/.pi/agent/models.json and settings.json at new store paths (home-manager
+// symlinks). pi reads models.json once at session start, so a running session
+// would otherwise keep the old model until /reload. This watches the agent
+// dir for those swaps and, when the strata model changed, re-registers the
+// provider with the new definition (a runtime registerProvider takes effect
+// immediately) and moves the session onto the new default — no /reload, no
+// restart.
+
+const MODEL_WATCH_DEBOUNCE_MS = 400;
+let modelWatchTimer: ReturnType<typeof setTimeout> | null = null;
+
+interface StrataModelConfig {
+	provider: any;
+	targetId: string;
+	signature: string;
+}
+
+function readModelConfig(): StrataModelConfig | null {
+	let models: any;
+	let settings: any;
+	try {
+		models = JSON.parse(readFileSync(agentPath("models.json"), "utf8"));
+		settings = JSON.parse(readFileSync(agentPath("settings.json"), "utf8"));
+	} catch {
+		return null; // mid-swap or unreadable: the next change re-triggers
+	}
+	const provider = models?.providers?.strata;
+	const targetId = settings?.defaultModel;
+	if (!provider || !Array.isArray(provider.models) || typeof targetId !== "string") return null;
+	return { provider, targetId, signature: JSON.stringify({ provider, defaultModel: targetId }) };
+}
+
+function applyModelSwitch(): void {
+	const pi = gt.__piStrataPi as ExtensionAPI | undefined;
+	const ctx = gt.__piStrataCtx as any;
+	if (!pi || !hasUI(ctx)) return;
+	const config = readModelConfig();
+	if (!config) return;
+	const current = ctx.model as StrataModelLike | undefined;
+	// Only move a strata session; one the user pointed elsewhere stays put.
+	if (!current || !isStrataModel(current)) return;
+	if (gt.__piStrataModelSignature === config.signature) return;
+	// Put the new definition in the registry, then move the session onto it.
+	// This also covers metadata-only changes such as a context-window cap.
+	pi.registerProvider("strata", config.provider);
+	const model = ctx.modelRegistry.find("strata", config.targetId);
+	if (!model) return;
+	gt.__piStrataModelSignature = config.signature;
+	const thinkingLevel = pi.getThinkingLevel();
+	void pi.setModel(model).then((ok) => {
+		if (!ok) return;
+		if (current.id === config.targetId) {
+			// A metadata refresh is not a model switch: keep the chosen effort.
+			pi.setThinkingLevel(thinkingLevel);
+			ctx.ui.notify(`strata: refreshed ${config.targetId} configuration`, "info");
+		} else {
+			ctx.ui.notify(`strata: switched model to ${config.targetId}`, "info");
+		}
+	});
+}
+
+function ensureModelWatch(): void {
+	if (gt.__piStrataModelWatch) return;
+	gt.__piStrataModelWatch = true;
+	const initial = readModelConfig();
+	if (initial) gt.__piStrataModelSignature = initial.signature;
+	try {
+		// Watch the directory, not the files: ldp swaps the symlinks, so the
+		// inodes a per-file watch held change underneath it.
+		watch(agentDir(), { persistent: false }, (_event, file) => {
+			if (file !== "models.json" && file !== "settings.json") return;
+			if (modelWatchTimer) clearTimeout(modelWatchTimer);
+			modelWatchTimer = setTimeout(applyModelSwitch, MODEL_WATCH_DEBOUNCE_MS);
+			(modelWatchTimer as any).unref?.();
+		});
+	} catch {
+		gt.__piStrataModelWatch = false; // no agent dir here; /reload still works
+	}
+}
+
 export default function strataExtension(pi: ExtensionAPI) {
+	// The model watcher and the keep-awake beacon read pi/ctx off globalThis:
+	// they outlive a single session, and a /reload replaces the runtime.
+	gt.__piStrataPi = pi;
 	// Keep the watcher's captured ctx fresh across /reload and session
 	// replacement — the stale one throws on any member access (see hasUI()).
 	pi.on("session_start", (_event, ctx) => {
 		gt.__piStrataCtx = ctx;
 		ensureKeepAwake();
+		ensureModelWatch();
 	});
 
 	// /model changes carry a fresh ctx (the captured one goes stale on any
