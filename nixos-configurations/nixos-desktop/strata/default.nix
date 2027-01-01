@@ -84,7 +84,6 @@ in
       "--conversation-cache-min-tokens" "1024"
       "--conversation-cache-min-free-mib" "4096"
     ];
-    maxContext = 524288;
     drafting = "mtp";
     mtpSpec = 6;
     mtpMinP = 0.6;

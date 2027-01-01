@@ -41,6 +41,10 @@
 # The vision encoder is each repo's own mmproj-BF16, each under its own
 # destination in the model directory.
 #
+# maxContext is the model's native context (the GGUF's context_length); the
+# module defaults {option}`custom.strata.maxContext` to it and a host may cap
+# it lower.
+#
 # The expert profile is not a download — the deterministic uniform profile
 # qwen4_family.write_uniform_profile generates; every variant uses the same
 # file (same sha).
@@ -72,6 +76,7 @@ in {
       name = "qwen4-35b-a3b-ud-q4_k_xl";
       quant = "UD-Q4_K_XL";
       arch = "qwen4exp_q4_lite";
+      maxContext = 1048576;
       dir = "models/qwen4-35b-a3b";
       trunk40File = "trunk40-UNSLOTH-UD-Q4_K_XL.gguf";
       trunk40Size = 24502672512;
@@ -115,6 +120,7 @@ in {
       name = "qwen4-35b-a3b-unbound-q4_k_m-paired";
       quant = "Q4_K_M-Paired";
       arch = "qwen4exp_q4_lite";
+      maxContext = 1048576;
       dir = "models/qwen4-35b-a3b";
       trunk40File = "trunk40-UNBOUND-Q4_K_M-PAIRED.gguf";
       trunk40Size = 23498153248;

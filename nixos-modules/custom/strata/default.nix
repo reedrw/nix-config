@@ -406,7 +406,9 @@ in
       example = 524288;
       description = lib.mdDoc ''
         The served context size: the engine's `--max-context` (the engine's
-        own default is 4096). Its own option so other modules can read it.
+        own default is 4096). Defaults to the selected variant's manifest
+        maxContext (the model's native context); a host may cap it lower. Its
+        own option so other modules can read it.
       '';
     };
 
@@ -585,6 +587,7 @@ in
         modelName = lib.mkDefault selectedModel.model.name;
         tokenizer = lib.mkDefault "${stateDir}/${selectedModel.model.packDir}/tokenizer";
         arch = lib.mkDefault selectedModel.model.arch;
+        maxContext = lib.mkDefault selectedModel.model.maxContext;
         vision.mmproj = lib.mkDefault "${modelDir}/${selectedModel.model.mmprojFile}";
         vision.model = lib.mkDefault "${modelDir}/${selectedModel.model.trunk40File}";
       };
