@@ -7,21 +7,20 @@
 # The CPU reader is what nixos-desktop runs: a GPU encoder would keep 1-1.4 GB
 # of VRAM the expert cache uses, and the trial measured the CPU reader at a
 # few seconds per picture in system RAM (~1 GB) instead.
-#
-# Takes the engine derivation instead of the source tree: the engine already
-# pins the tree and reads its version from it, so the reader builds from the
-# same tree as the engine it serves and the two cannot disagree.
 {
   lib,
   stdenv,
   cmake,
   ninja,
-  strataEngine,
+  source,
 }:
-
+let
+  version = "0.1.93";
+in
 stdenv.mkDerivation {
   pname = "strata-vision";
-  inherit (strataEngine) version src;
+  inherit version;
+  src = source;
   # Whole-tree source: the reader's CMakeLists sits two levels down and reaches
   # engine/cmake/ relative to the tree.
   cmakeDir = "../terminal/tools/vision";

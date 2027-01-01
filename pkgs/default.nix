@@ -10,6 +10,7 @@ let
     mountiso = pkgs.callPackage ./mountiso { };
     pi-bolt = pkgs.callPackage ./pi-bolt { };
     rocm-therock = pkgs.callPackage ./rocm-therock { };
+    strataPackages = pkgs.callPackage ./strata { };
     unscene = self.callPackage ./unscene { };
     update-all = pkgs.callPackage ./update-all { };
     wheelwizard-unwrapped = pkgs.callPackage ./wheelwizard/unwrapped.nix { };

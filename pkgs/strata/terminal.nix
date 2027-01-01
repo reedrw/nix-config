@@ -1,6 +1,7 @@
 # Strata's Terminal: the `strata` command, which sets up a model, serves it and
-# watches it. The package shape against the pinned source (the selected engine
-# variant's tree) and this repo's nixpkgs.
+# watches it. Also the model preparation tools the fetch service runs
+# (strata-qwen4-split, strata-iq-pack, strata-qwen4-mtp-rt, strata-dflash2-pack,
+# strata-write-profile): wrappers over the scripts in terminal/tools/.
 #
 # The service runs `strata serve --profile <config.json>`; the engine and the
 # picture reader come from the generated config, so this package carries no
@@ -13,22 +14,16 @@
   makeWrapper,
   python3,
   zlib,
-  strataSrc,
+  source,
 }:
 let
-  # The Terminal's version, read from the code so the package and
-  # `strata --version` cannot disagree.
-  version =
-    let
-      line = lib.findFirst (l: lib.hasPrefix "PRODUCT_VERSION" l) "PRODUCT_VERSION = \"0.0.0\""
-        (lib.splitString "\n" (builtins.readFile "${strataSrc}/terminal/strata_cli/__init__.py"));
-    in
-    lib.head (builtins.match ''PRODUCT_VERSION = "([^"]*)"'' line);
+  version = "0.2.41";
 
   # What the Terminal and the API server import at run time: the pins of
   # terminal/requirements.txt plus what setup.py adds (textual for the launch
   # and monitor screens) and the optional-hop imports (jsonschema, truststore,
-  # zstandard). nixpkgs' versions are the pins or newer.
+  # zstandard). nixpkgs' versions are the pins or newer. numpy and regex are
+  # for the preparation tools.
   python = python3.withPackages (ps: with ps; [
     certifi
     jinja2
@@ -45,30 +40,31 @@ let
     tqdm
     zstandard
   ]);
+
+  # The preparation tools the model fetch runs: each wraps a script in
+  # terminal/tools/ (plain Python over the Strata source, needing numpy and
+  # regex).
+  prepTools = [
+    { name = "strata-qwen4-split"; script = "qwen4_split_gguf.py"; }
+    { name = "strata-iq-pack"; script = "iq_pack.py"; }
+    { name = "strata-qwen4-mtp-rt"; script = "qwen4_mtp_rt.py"; }
+    { name = "strata-dflash2-pack"; script = "dflash2_pack.py"; }
+  ];
 in
 stdenv.mkDerivation {
   pname = "strata";
   inherit version;
-
-  src = lib.cleanSourceWith {
-    src = "${strataSrc}/terminal";
-    filter =
-      path: _type:
-      !(lib.elem (baseNameOf path) [
-        "__pycache__"
-        "tests"
-        ".pytest_cache"
-        ".venv"
-      ]);
-  };
+  src = source;
+  # The tree is the whole Strata source; patches and the build live in terminal/.
+  sourceRoot = "source/terminal";
 
   # Local patches: the `terminal` theme (the default) paints the views with the
   # terminal's own ANSI palette instead of hardcoded hex pastels; the Qwen4
   # DFlash2 gate keeps HIP next to CUDA and SYCL (the fork's engine runs the
   # Qwen4 drafter on HIP, the upstream Terminal stopped offering it there).
   patches = [
-    ./patches/ansi-theme.patch
-    ./patches/dflash2-hip.patch
+    ../patches/strata/ansi-theme.patch
+    ../patches/strata/dflash2-hip.patch
   ];
 
   nativeBuildInputs = [ makeWrapper ];
@@ -79,6 +75,7 @@ stdenv.mkDerivation {
   installPhase = ''
     mkdir -p $out/share/strata
     cp -a . $out/share/strata
+    rm -rf $out/share/strata/{tests,__pycache__,.pytest_cache,.venv}
 
     # `python/` and `VERSION` are the markers cli.py uses to treat this folder
     # as a Terminal bundle, so installs go to the per-user folder instead of the
@@ -99,6 +96,31 @@ stdenv.mkDerivation {
       _bash_complete -F _strata
     fi
     STRATA-ZSH-TAIL
+
+    ${lib.concatMapStringsSep "\n" (t: ''
+      makeWrapper ${lib.getExe python} $out/bin/${t.name} \
+        --add-flags "$out/share/strata/tools/${t.script}"
+    '') prepTools}
+
+    # The profile writer is not a shipped tool; it is the deterministic uniform
+    # profile `strata launch` generates for the Qwen4 packs. It needs the
+    # Terminal folder on the path to import strata_control.qwen4_family.
+    mkdir -p $out/lib
+    cat > $out/lib/strata-write-profile.py <<PYEOF
+    import sys
+
+    sys.path.insert(0, "$out/share/strata")
+
+    from strata_control.qwen4_family import write_uniform_profile
+
+    if len(sys.argv) != 4:
+        sys.exit("usage: strata-write-profile <out> <layers> <experts>")
+
+    write_uniform_profile(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
+    PYEOF
+
+    makeWrapper ${lib.getExe python} $out/bin/strata-write-profile \
+      --add-flags "$out/lib/strata-write-profile.py"
   '';
 
   postFixup = ''

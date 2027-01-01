@@ -1,8 +1,8 @@
 # custom.strata: Strata's inference server as a systemd service. Strata runs
 # local models behind an OpenAI- and Anthropic-compatible API; this module
-# compiles the engine, the picture reader and the Terminal from the same source
-# tree — the one {option}`engineVariant` selects — so the whole stack is
-# reproducible and survives garbage collection.
+# builds the Terminal and the picture reader from the engine's source tree —
+# {option}`enginePackage` — so the whole stack is reproducible and survives
+# garbage collection.
 #
 # ## Why the service does not hold the GPU at boot by default
 #
@@ -53,101 +53,11 @@
 }:
 let
   cfg = config.custom.strata;
-  # The local sources/ flake (importFlake style). `strata` and `NoTensorStrata`
-  # are pinned to the revs the trial ran; `loopingFix` is pinned to the beta
-  # branch's v2.1.1 commit and does not roll with update-sources.sh.
+  # The local sources/ flake (importFlake style): the chat template the model
+  # manifest uses, pinned to the beta branch's v2.1.1 commit; it does not roll
+  # with update-sources.sh.
   sources = util.importFlake ./sources;
-  strataSrc = sources.inputs.strata;
   loopingFixSrc = sources.inputs.loopingFix;
-
-  # The engine version, read from a source tree so the package and the binary
-  # cannot disagree (mirrors the logic in engine.nix).
-  strataVersion = src:
-    lib.head (
-      builtins.match ''project\(strata VERSION ([^ ]*).*''
-        (lib.findFirst (l: lib.hasPrefix "project(strata VERSION" l) "project(strata VERSION 0.0.0"
-          (lib.splitString "\n" (builtins.readFile "${src}/engine/CMakeLists.txt")))
-    );
-
-  # The upstream engine build. The fork below reuses it and only repoints the
-  # source and adds its fork-specific patch; flags and deps are shared.
-  strataEngine = pkgs.callPackage ./engine.nix { inherit strataSrc; };
-  prepTools = pkgs.callPackage ./prep-tools.nix { inherit strataSrc; inherit (strataEngine) version; };
-
-  # The gfx1031 fork's own q4_lite recipe (tools/build_gfx1030_engines.sh):
-  # the MMQ prompt library with the RDNA2 dot-z and vector-copy options, native
-  # build. Shared by the fork's two ROCm builds below.
-  gfx1031ForkFlags = [
-    (lib.cmakeBool "STRATA_PREFILL_MMQ" true)
-    (lib.cmakeBool "STRATA_MMQ_VEC_COPY" true)
-    (lib.cmakeBool "STRATA_MMQ_RDNA2_DOT_Z" true)
-    (lib.cmakeBool "STRATA_BUILD_INKLING" false)
-  ];
-
-  # The ROCm nightly the gfx1031ForkNightly engine is built against (see
-  # ./rocm-nightly.nix): one prefix stands in for every ROCm component, and a
-  # wrap teaches its clang where the host C++ runtime lives.
-  rocmNightly = import ./rocm-nightly.nix { inherit pkgs; };
-  nightlyClang = pkgs.runCommand "hipclang-nightly-wrap" { } ''
-    mkdir -p $out/bin
-    cat > $out/bin/clang++ <<WRAP
-#!${pkgs.bash}/bin/bash
-exec ${rocmNightly}/lib/llvm/bin/clang++ \
-  -isystem ${pkgs.stdenv.cc.cc}/include/c++/16.2.0 \
-  -isystem ${pkgs.stdenv.cc.cc}/include/c++/16.2.0/x86_64-unknown-linux-gnu \
-  -isystem ${pkgs.glibc.dev}/include \
-  -B${pkgs.stdenv.cc.cc}/lib/gcc/x86_64-unknown-linux-gnu/16.2.0 \
-  -B${pkgs.glibc}/lib \
-  -L${pkgs.stdenv.cc.cc}/lib/gcc/x86_64-unknown-linux-gnu/16.2.0 \
-  -L${pkgs.stdenv.cc.cc.lib}/lib \
-  -L${pkgs.glibc}/lib \
-  "\$@"
-WRAP
-    chmod +x $out/bin/clang++
-  '';
-  nightlyRocmPackages = {
-    clr = rocmNightly // { hipClangPath = "${nightlyClang}/bin"; };
-    hipblas = rocmNightly;
-    hipblas-common = rocmNightly;
-    hipblaslt = rocmNightly;
-    rocblas = rocmNightly;
-    rocprim = rocmNightly;
-    hipcub = rocmNightly;
-    rocm-device-libs = rocmNightly;
-  };
-
-  # The engine packages, keyed by the sources-flake input they build from;
-  # {option}`engineVariant` picks one. The fork overrideAttrs the upstream build.
-  engines = {
-    strata = strataEngine;
-    NoTensorStrata = strataEngine.overrideAttrs (_: {
-      src = sources.inputs.NoTensorStrata;
-      version = strataVersion sources.inputs.NoTensorStrata;
-      # hc-persist-capture.patch: the fork's STRATA_HC_PERSIST=1 default has
-      # the hyper-connection poison probe issue a blocking cudaMemcpy inside a
-      # capture, invalidating it; the patch skips the probe while capturing.
-      # Fork-specific, so it lives here, not in engine.nix.
-      patches = [ ./patches/hc-persist-capture.patch ];
-    });
-    # Kickskii's gfx1031 fork of NoTensorStrata (engine 0.1.96): RDNA2 Wave32
-    # parity fixes over a much newer tree. Built with the fork's own q4_lite
-    # recipe (tools/build_gfx1030_engines.sh): the MMQ prompt library with the
-    # RDNA2 dot-z and vector-copy options, native build. The hc-persist capture
-    # patch is not needed: the fork's launch path has no host-side probe inside
-    # the capture.
-    gfx1031Fork = pkgs.callPackage ./engine.nix {
-      strataSrc = sources.inputs.gfx1031Fork;
-      portable = false;
-      extraCmakeFlags = gfx1031ForkFlags;
-    };
-    # The same fork against the ROCm nightly instead of nixpkgs' ROCm.
-    gfx1031ForkNightly = pkgs.callPackage ./engine.nix {
-      strataSrc = sources.inputs.gfx1031Fork;
-      rocmPackages = nightlyRocmPackages;
-      portable = false;
-      extraCmakeFlags = gfx1031ForkFlags;
-    };
-  };
 
   # The model manifests, keyed by {option}`modelVariant` — one entry per model
   # variant, plus `shared` (the downloads every variant reuses). The selected
@@ -293,9 +203,7 @@ WRAP
         # environment pins the same card for the ROCm runtime.
         inherit (cfg) gpu;
         gpus_asked = if cfg.gpu != null then true else null;
-        env = cfg.environment // {
-          STRATA_ROCBLAS_TUNING = "${rocblasTuning}";
-        };
+        env = cfg.environment;
         vision =
           if cfg.vision.enable then
             {
@@ -312,23 +220,6 @@ WRAP
     };
 
   engineConfig = pkgs.writeText "strata-service.json" (builtins.toJSON engineSettings);
-
-  # The rocBLAS prompt-GEMM tuning tables: the Terminal's shipped tables plus a
-  # table calibrated on this host's ROCm build (see ./rocblas/). The engine
-  # picks the file whose header matches the runtime rocBLAS (arch, version, OS,
-  # library hash); a ROCm bump mismatches it and the engine falls back to
-  # rocBLAS's own kernels.
-  rocblasTuning =
-    let
-      shipped = "${cfg.package}/share/strata/tools/hip";
-    in
-    pkgs.runCommand "strata-rocblas-tuning" { } ''
-      mkdir -p $out
-      ${lib.optionalString (builtins.pathExists shipped) ''
-        cp ${shipped}/*.txt $out/ 2>/dev/null || true
-      ''}
-      cp ${./rocblas}/*.txt $out/
-    '';
 
   # The runtime override layer (see the header): the agent writes a fragment
   # into the runtime dir and restarts the unit; ExecStartPre deep-merges it over
@@ -364,7 +255,7 @@ WRAP
     pkgs.writeShellApplication {
       name = "strata-fetch-model";
       runtimeInputs = [
-        prepTools
+        cfg.package
         pkgs.curl
         pkgs.jq
         pkgs.coreutils
@@ -408,23 +299,13 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      # The Terminal builds from the tree the selected engine variant builds
-      # from, so the CLI and the engine are always the same source.
-      default = pkgs.callPackage ./server.nix { strataSrc = engines.${cfg.engineVariant}.src; };
-      defaultText = lib.literalExpression "pkgs.callPackage ./server.nix { strataSrc = engines.<engineVariant>.src; }";
-      description = lib.mdDoc "The Strata Terminal (`strata serve`), built from the {option}`engineVariant` tree; carries no engine of its own.";
-    };
-
-    engineVariant = lib.mkOption {
-      type = lib.types.str;
-      default = "strata";
-      example = "NoTensorStrata";
-      description = lib.mdDoc ''
-        Which engine variant to build: a key of the module's `engines`
-        attrset. The default is the upstream `strata` build; override (e.g.
-        `NoTensorStrata`) to build a fork (see ./sources/flake.nix). The
-        Terminal ({option}`package`) builds from the same tree.
-      '';
+      # The Terminal builds from the tree the engine builds from, so the CLI
+      # and the engine are always the same source.
+      default = pkgs.strataPackages.terminal.overrideAttrs (_: {
+        src = cfg.enginePackage.src;
+      });
+      defaultText = lib.literalExpression "pkgs.strataPackages.terminal.overrideAttrs (_: { src = cfg.enginePackage.src; })";
+      description = lib.mdDoc "The Strata Terminal (`strata serve`), built from the {option}`enginePackage`'s source tree; carries no engine of its own.";
     };
 
     modelVariant = lib.mkOption {
@@ -442,18 +323,22 @@ in
 
     enginePackage = lib.mkOption {
       type = lib.types.package;
-      default = engines.${cfg.engineVariant};
-      defaultText = lib.literalExpression "engines.<engineVariant>";
+      default = pkgs.strataPackages.engine;
+      defaultText = lib.literalExpression "pkgs.strataPackages.engine";
       description = lib.mdDoc ''
-        The inference engine. Override for another GPU target or model shape:
-        `pkgs.callPackage ./engine.nix { gpuTargets = [ "gfx1100" ]; }`.
+        The inference engine. A host overrides this for its hardware: another
+        source tree, ROCm or GPU target, e.g.
+        `pkgs.strataPackages.engine.override { gpuTargets = [ "gfx1100" ]; }`.
       '';
     };
 
     visionPackage = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ./vision.nix { strataEngine = cfg.enginePackage; };
-      defaultText = lib.literalExpression "pkgs.callPackage ./vision.nix { strataEngine = cfg.enginePackage; }";
+      default = pkgs.strataPackages.vision.overrideAttrs (_: {
+        src = cfg.enginePackage.src;
+        version = cfg.enginePackage.version;
+      });
+      defaultText = lib.literalExpression "pkgs.strataPackages.vision.overrideAttrs (_: { src = cfg.enginePackage.src; version = cfg.enginePackage.version; })";
       description = lib.mdDoc "The CPU picture reader {option}`vision` runs, built from the tree {option}`enginePackage` pins.";
     };
 
@@ -553,7 +438,7 @@ in
         start (window, confidence and the block-input tap included) and reads
         the pack from the state directory's `dflash2/` — the folder it derives
         from the manifest's `--pack`. The stock Terminal drops HIP for the
-        Qwen4 GGUF packs; the `dflash2-hip` patch in ./server.nix keeps it.
+        Qwen4 GGUF packs; the `dflash2-hip` patch on the Terminal package keeps it.
       '';
     };
 
