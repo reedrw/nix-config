@@ -65,7 +65,7 @@ in
       version = "0.2.44";
       src = forkSrc;
     };
-    modelVariant = "unbound";
+    modelVariant = "qwen4-35b-a3b-unbound-q4_k_m-paired";
     args = [
       "--expert-cache" "auto"
       "--prefill" "8192"
@@ -88,7 +88,7 @@ in
     drafting = "mtp";
     mtpSpec = 6;
     mtpMinP = 0.6;
-    learnedProfile = "/var/lib/strata/profiles/qwen4-35b-a3b-unbound-rco-iq3_xxs.learned.bin";
+    learnedProfile = "/var/lib/strata/profiles/qwen4-35b-a3b-unbound-q4_k_m-paired.learned.bin";
     effort = "high";
     thinking = "on";
     gpu = 0;
