@@ -410,6 +410,14 @@ let
   envExports = lib.concatMapStringsSep "\n" (
     k: "export ${k}=${lib.escapeShellArg (builtins.getAttr k buildEnv)}"
   ) (lib.attrNames buildEnv);
+
+  # The compiler half, built once and reused: default.nix drops its stage into
+  # the build tree marked prebuilt, so the superproject links against it instead
+  # of recompiling LLVM whenever a non-compiler input changes.
+  compiler = import ./compiler.nix {
+    inherit lib cmake ninja git pkg-config python autoconf automake bison flex libtool perl texinfo xxd makeWrapper gfortran13;
+    inherit hostCC hostStdenv src clangCfg envExports buildInputs searchPaths amdgpuTarget version;
+  };
 in
 hostStdenv.mkDerivation {
   pname = "rocm-therock";
@@ -499,6 +507,13 @@ hostStdenv.mkDerivation {
     ''
       ${envExports}
       export CMAKE_BUILD_PARALLEL_LEVEL=$NIX_BUILD_CORES
+      # The compiler stage from compiler.nix, marked prebuilt so the
+      # superproject reuses it instead of recompiling LLVM. Store files are
+      # read-only; make the copy writable for clangCfg below.
+      mkdir -p build/compiler/amd-llvm/stage
+      cp -a ${compiler}/. build/compiler/amd-llvm/stage/
+      chmod -R u+w build/compiler/amd-llvm/stage
+      touch build/compiler/amd-llvm/stage.prebuilt
       mkdir -p $NIX_BUILD_TOP/pcshims/lib/pkgconfig
       ${
         lib.concatMapStrings (
