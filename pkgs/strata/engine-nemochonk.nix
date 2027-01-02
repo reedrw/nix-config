@@ -23,6 +23,10 @@ stdenv.mkDerivation {
   # The fork reads its engine version from engine/CMakeLists.txt's project().
   version = "0.1.70";
   src = source;
+  patches = [
+    ../patches/strata/nemochonk-pf-cpu.patch
+    ../patches/strata/nemochonk-dsa-r2-prefill.patch
+  ];
   # The standalone build's CMakeLists sits three levels down and reaches the
   # engine's include/ and the models/nemochonk runtime beside it.
   cmakeDir = "../engine/src/nemochonk/hip";

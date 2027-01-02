@@ -1,0 +1,130 @@
+--- a/models/nemochonk/runtime/nemochonk_main.cu
++++ b/models/nemochonk/runtime/nemochonk_main.cu
+@@ -792,6 +792,10 @@
+     bool cpu_calib = false;  // sp-itl: fast link, CPU experts kept only if the timed CPU path beats the copy path
+     std::vector<uint16_t> h_lat;
+     std::vector<float> h_zf, h_ycpu;
++    int pf_cpu_n = 0, pf_cpu_rows = 0;
++    size_t pf_cpu_keep = 0, cpu_y_rows = 0;
++    bool pf_cpu_pageable = false;
++    std::vector<char> pf_take, pf_rowdone;
+     float* d_ycpu = nullptr;
+     float* h_ycpu_m = nullptr;   // sp-moe: mapped pinned CPU-expert output / pair index of decode steps (T <= 6), read by the scatter kernel in place
+     float* d_ycpu_m = nullptr;
+@@ -2411,10 +2415,24 @@
+         if (const char* v = NEMOCHONK_GETENV("STRATA_NEMOCHONK_CPU_ADMIT", "NCX_CPU_ADMIT")) cpu_admit = std::max(1, std::atoi(v));
+         if (thr > 0) {
+             const size_t cpu_t = (size_t)std::max(1, std::min(Tmax, 8));  // CPU experts only run on decode_like (T <= 8): saves ~60 MiB VRAM vs sizing to Tmax=2048
++            pf_cpu_n = NEMOCHONK_GETENV("STRATA_NEMOCHONK_PF_CPU", "NCX_PF_CPU") ? std::max(0, std::atoi(NEMOCHONK_GETENV("STRATA_NEMOCHONK_PF_CPU", "NCX_PF_CPU"))) : 0;
++            if (peer) pf_cpu_n = 0;
++            pf_cpu_rows = pf_cpu_n > 0 ? std::clamp(NEMOCHONK_GETENV("STRATA_NEMOCHONK_PF_CPU_ROWS", "NCX_PF_CPU_ROWS") ? std::atoi(NEMOCHONK_GETENV("STRATA_NEMOCHONK_PF_CPU_ROWS", "NCX_PF_CPU_ROWS")) : 512, 1, 4096) : 0;
++            const char* keep_s = NEMOCHONK_GETENV("STRATA_NEMOCHONK_PF_CPU_KEEP_MIB", "NCX_PF_CPU_KEEP_MIB");
++            pf_cpu_keep = (size_t)((keep_s ? std::max(0.0, std::atof(keep_s)) : 0.0) * 1048576.0);
++            const size_t lat_t = pf_cpu_n > 0 ? std::max(cpu_t, (size_t)std::max({Tmax, pp_max, 8})) : cpu_t;
++            const size_t y_rows = pf_cpu_n > 0 ? std::max(cpu_t * TOPK, (size_t)pf_cpu_rows) : cpu_t * TOPK;
++            cpu_y_rows = y_rows;
++            pf_cpu_pageable = NEMOCHONK_GETENV("STRATA_NEMOCHONK_PF_CPU_PAGEABLE", "NCX_PF_CPU_PAGEABLE") ? std::atoi(NEMOCHONK_GETENV("STRATA_NEMOCHONK_PF_CPU_PAGEABLE", "NCX_PF_CPU_PAGEABLE")) != 0 : false;
++            if (pf_cpu_n > 0) {
++                pf_take.assign((size_t)NEXP, 0);
++                pf_rowdone.assign(lat_t, 0);
++                std::fprintf(stderr, "[nemochonk] PF_CPU=%d: prompt chunk misses routed to the CPU pool (%d threads), up to %d pairs/layer\n", pf_cpu_n, thr, pf_cpu_rows);
++            }
+             cpool.reset(new nemochonk::NcxCpuExpertPool(thr, pack.e8p));
+-            h_lat.assign(cpu_t * LAT, 0);
+-            h_zf.assign(cpu_t * LAT, 0.f);
+-            h_ycpu.assign(cpu_t * TOPK * LAT, 0.f);
++            h_lat.assign(lat_t * LAT, 0);
++            h_zf.assign(lat_t * LAT, 0.f);
++            h_ycpu.assign(y_rows * LAT, 0.f);
+ #if defined(STRATA_USE_HIP)
+             // pageable cudaMemcpyAsync is synchronous on HIP: the host would drain the stream at every CPU-expert copy. Pin the vectors (they are never resized).
+             (void)cudaHostRegister(h_lat.data(), h_lat.size() * 2, cudaHostRegisterPortable);
+@@ -2425,8 +2443,8 @@
+ #endif
+             (void)cudaHostRegister(h_ycpu.data(), h_ycpu.size() * 4, cudaHostRegisterPortable);
+ #endif
+-            d_ycpu = dalloc<float>(cpu_t * TOPK * LAT);
+-            d_cpidx = dalloc<int>(cpu_t * TOPK);
++            d_ycpu = dalloc<float>(y_rows * LAT);
++            d_cpidx = dalloc<int>(y_rows);
+             if (cpu_mapped) {
+                 const size_t nm = (size_t)8 * TOPK;
+                 if (cudaHostAlloc((void**)&h_ycpu_m, nm * LAT * 4, cudaHostAllocMapped) != cudaSuccess || cudaHostGetDevicePointer((void**)&d_ycpu_m, h_ycpu_m, 0) != cudaSuccess ||
+@@ -3912,6 +3930,7 @@
+     const int P = T * TOPK;
+     const bool decode_like = (T <= 8);
+     const bool use_cpu = cpool && decode_like && cpu_experts_on && (cpu_max_pinned > 0 || cpu_max_pageable > 0);  // nc-fastmtp: off while drafting
++    const bool pf_cpu = cpool && !decode_like && pf_cpu_n > 0 && !peer && (size_t)T * LAT <= h_lat.size();
+     const double ht_a = prof ? now_s() : 0;
+     if (phase != 3 && phase != 5) {
+         if (decode_like) {
+@@ -3927,11 +3946,11 @@
+             nemochonk::launch_copy_router_lat_mapped(d_topk_ids, d_ids_m, P, d_latent, use_cpu ? d_lat_m : nullptr, T * LAT, st);
+         } else {
+             CK(cudaMemcpyAsync(h_ids, d_topk_ids, (size_t)P * 4, cudaMemcpyDeviceToHost, st));
+-            if (use_cpu) CK(cudaMemcpyAsync(h_lat.data(), d_latent, (size_t)T * LAT * 2, cudaMemcpyDeviceToHost, st));
++            if (use_cpu || pf_cpu) CK(cudaMemcpyAsync(h_lat.data(), d_latent, (size_t)T * LAT * 2, cudaMemcpyDeviceToHost, st));
+         }
+ #else
+         CK(cudaMemcpyAsync(h_ids, d_topk_ids, (size_t)P * 4, cudaMemcpyDeviceToHost, st));
+-        if (use_cpu) CK(cudaMemcpyAsync(h_lat.data(), d_latent, (size_t)T * LAT * 2, cudaMemcpyDeviceToHost, st));
++        if (use_cpu || pf_cpu) CK(cudaMemcpyAsync(h_lat.data(), d_latent, (size_t)T * LAT * 2, cudaMemcpyDeviceToHost, st));
+ #endif
+         nemochonk::launch_expert_prep(d_latent, T, xs, st);
+         CK(cudaEventRecord(ev_ids, st));  // the host waits for the ids on this event, not for the whole stream: the early expert launch below is queued behind it
+@@ -4015,6 +4034,33 @@
+             else { missing.push_back(e); if (use_cpu) tier.miss_heat[(size_t)(base_g + e)] = 0; }
+         }
+     }
++    if (pf_cpu && !missing.empty()) {
++        std::vector<std::pair<int, int>> cand;
++        size_t left = 0;
++        for (int e : missing) {
++            const int g = base_g + e;
++            left += pack.experts[(size_t)g].bytes;
++            const int c = (int)by_e[(size_t)e].size();
++            const TierHome home = source_home(g);
++            if (c <= pf_cpu_n && (home == HOME_PINNED || (pf_cpu_pageable && home == HOME_PAGEABLE))) cand.emplace_back(c, e);
++        }
++        std::sort(cand.begin(), cand.end());
++        size_t held = 0;
++        for (int e : cpu_list) held += by_e[(size_t)e].size();
++        int rows = 0;
++        for (const auto& ce : cand) {
++            if (pf_cpu_keep && left <= pf_cpu_keep) break;
++            if (rows + ce.first > pf_cpu_rows || held + (size_t)rows + (size_t)ce.first > cpu_y_rows) break;
++            pf_take[(size_t)ce.second] = 1;
++            cpu_list.push_back(ce.second);
++            rows += ce.first;
++            left -= pack.experts[(size_t)(base_g + ce.second)].bytes;
++        }
++        if (!cpu_list.empty()) {
++            missing.erase(std::remove_if(missing.begin(), missing.end(), [&](int e) { return pf_take[(size_t)e] != 0; }), missing.end());
++            for (int e : cpu_list) pf_take[(size_t)e] = 0;
++        }
++    }
+     auto run_group = [&](const std::vector<int>& experts) { pool_group(experts, by_e, base_g, T); };
+     // sp-pp-pool: 2-half circular scratch ring, priming slice 0 with a smaller 32-expert lead burst
+     // so st begins computing off-card experts ~15 ms earlier instead of waiting for a full 96-expert H2D!
+@@ -4085,7 +4131,20 @@
+         if (pack.is_gguf) pp.gguf_cpu_bufs.resize(cpu_list.size());
+         size_t gguf_ci = 0;
+         const uint16_t* lat_src = (decode_like && d_ids_m && d_lat_m) ? h_lat_m : h_lat.data();
+-        for (int i = 0; i < T * LAT; ++i) h_zf[(size_t)i] = bf2f_host(lat_src[(size_t)i]);
++        if (!decode_like && pf_cpu && (size_t)T <= pf_rowdone.size()) {
++            std::fill(pf_rowdone.begin(), pf_rowdone.begin() + T, 0);
++            for (int e : cpu_list)
++                for (int pr : by_e[(size_t)e]) {
++                    const int tok = pr / TOPK;
++                    if (pf_rowdone[(size_t)tok]) continue;
++                    pf_rowdone[(size_t)tok] = 1;
++                    const uint16_t* src = lat_src + (size_t)tok * LAT;
++                    float* dst = h_zf.data() + (size_t)tok * LAT;
++                    for (int i = 0; i < LAT; ++i) dst[i] = bf2f_host(src[i]);
++                }
++        } else {
++            for (int i = 0; i < T * LAT; ++i) h_zf[(size_t)i] = bf2f_host(lat_src[(size_t)i]);
++        }
+         for (int e : cpu_list) {
+             const int g = base_g + e;
+             const nemochonk::Expert& x = pack.experts[(size_t)g];

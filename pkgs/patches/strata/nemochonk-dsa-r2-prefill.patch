@@ -1,0 +1,213 @@
+--- a/models/nemochonk/runtime/nemochonk_dsa_prefill.cuh
++++ b/models/nemochonk/runtime/nemochonk_dsa_prefill.cuh
+@@ -36,27 +36,27 @@
+ __device__ __forceinline__ void find_bin_desc(const uint32_t* s_hist, uint32_t* s_grp, int tid, uint32_t rem_in,
+                                               uint32_t& bin_out, uint32_t& rem_out, uint32_t& cnt_out) {
+     constexpr int BPT = N_BINS / 256;
++    const int lane = tid & 31, warp = tid >> 5;
+     const int b_hi = (N_BINS - 1) - tid * BPT;
+     uint32_t gsum = 0;
+     #pragma unroll
+     for (int k = 0; k < BPT; ++k) gsum += s_hist[b_hi - k];
+-    s_grp[tid] = gsum;
++    const uint32_t winc = warp_inc_scan(gsum, lane);
++    if (lane == 31) s_grp[warp] = winc;
+     __syncthreads();
+-    if (tid == 0) {
+-        uint32_t rem = rem_in;
+-        uint32_t chosen = 0;
+-        for (int g = 0; g < 256; ++g) {
+-            const uint32_t gs = s_grp[g];
+-            if (gs >= rem) {
+-                const int bh = (N_BINS - 1) - g * BPT;
+-                for (int k = 0; k < BPT; ++k) {
+-                    const uint32_t c = s_hist[bh - k];
+-                    if (c >= rem) { chosen = (uint32_t)(bh - k); break; }
+-                    rem -= c;
+-                }
+-                break;
+-            }
+-            rem -= gs;
++    uint32_t pref = 0;
++    #pragma unroll
++    for (int w = 0; w < 8; ++w) if (w < warp) pref += s_grp[w];
++    const uint32_t hi = pref + winc;
++    const uint32_t lo = hi - gsum;
++    if (lo < rem_in && hi >= rem_in) {
++        uint32_t rem = rem_in - lo;
++        uint32_t chosen = (uint32_t)b_hi;
++        #pragma unroll
++        for (int k = 0; k < BPT; ++k) {
++            const uint32_t c = s_hist[b_hi - k];
++            if (c >= rem) { chosen = (uint32_t)(b_hi - k); break; }
++            rem -= c;
+         }
+         bin_out = chosen;
+         rem_out = rem;
+@@ -685,9 +685,9 @@
+ }
+
+ #if defined(STRATA_USE_HIP)
+-// RDNA2 (gfx1030/1031/1032) 32(Q) x 64(K) fdot2 DSA indexer score kernel:
+-// loads K[64, 128] once into SMEM, keeps sum_h w_h * relu(q_h . k) in registers, 27.1 KiB SMEM -> 2 WGs/CU.
+-__global__ void __launch_bounds__(256, 2) k_dsa_indexer_scores_fdot2_hip(
++// RDNA2 (gfx1030/1031/1032) 32(Q) x 64(K) 4x4 fdot2 DSA indexer score kernel:
++// 128 threads, 16-byte LDS loads, 4x4 accumulators, 2 WGs/CU.
++__global__ void __launch_bounds__(128, 2) k_dsa_indexer_scores_fdot2_hip(
+     const __nv_bfloat16* __restrict__ q_idx,
+     const __nv_bfloat16* __restrict__ w_idx,
+     const __nv_bfloat16* __restrict__ idx_k_cache,
+@@ -695,7 +695,6 @@
+     int pos_start, int T, int score_stride, int idx_heads, float w_scale) {
+ #if defined(__HIP_DEVICE_COMPILE__) && (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__))
+     using idx_v2f16 = _Float16 __attribute__((ext_vector_type(2)));
+-    constexpr int KSTR = 68;  // 64 v2f16 pairs (128 elems) + 4 dword pad to break bank conflicts
+     const int j0 = (int)blockIdx.x * 64;
+     const int t0 = (int)blockIdx.y * 32;
+     const int tc = min(32, T - t0);
+@@ -703,11 +702,11 @@
+     const int jc = min(64, (pos_start + t0 + tc) - j0);
+
+     const int tid = (int)threadIdx.x;
+-    const int ty = tid >> 4;   // 0..15 -> Q rows 2*ty, 2*ty+1
+-    const int tx = tid & 15;   // 0..15 -> K cols 4*tx .. 4*tx+3
++    const int tq = tid & 7;   // 4 Q rows: tq*4 + 0..3
++    const int tk = tid >> 3;  // 4 K cols: tk*4 + 0..3
+
+-    alignas(16) __shared__ uint32_t sK[64][KSTR];
+-    alignas(16) __shared__ uint32_t sQ[32][KSTR];
++    alignas(16) __shared__ uint32_t sK[64][68]; // [k-pair][key]
++    alignas(16) __shared__ uint32_t sQ[64][36]; // [k-pair][query]
+     __shared__ float sW[32][8];
+
+     if (tid < 32) {
+@@ -727,80 +726,69 @@
+         return out;
+     };
+
+-    // Load K[64, 64 v2f16] = 4096 dwords = 16 dwords/thread ONCE into SMEM
+     #pragma unroll
+-    for (int it = 0; it < 16; ++it) {
+-        const int idx = tid + it * 256;
+-        const int jr = idx >> 6;
+-        const int kc = idx & 63;
++    for (int it = 0; it < 32; ++it) {
++        const int idx = tid + it * 128;
++        const int kc = idx >> 6; // 0..63 k-pair
++        const int jr = idx & 63; // 0..63 key
+         uint32_t v = 0u;
+         if (jr < jc) {
+             const uint32_t b2 = *reinterpret_cast<const uint32_t*>(idx_k_cache + (size_t)(j0 + jr) * 128 + kc * 2);
+             v = bf2_to_f16_u32(b2);
+         }
+-        sK[jr][kc] = v;
++        sK[kc][jr] = v;
+     }
+
+-    float tot[2][4] = {};
++    float tot[4][4] = {};
+     for (int h = 0; h < idx_heads; ++h) {
+         #pragma unroll
+-        for (int it = 0; it < 8; ++it) {
+-            const int idx = tid + it * 256;
+-            const int qr = idx >> 6;
+-            const int kc = idx & 63;
++        for (int it = 0; it < 16; ++it) {
++            const int idx = tid + it * 128;
++            const int kc = idx >> 5; // 0..63 k-pair
++            const int qr = idx & 31; // 0..31 query
+             uint32_t v = 0u;
+             if (qr < tc) {
+                 const uint32_t b2 = *reinterpret_cast<const uint32_t*>(q_idx + ((size_t)(t0 + qr) * idx_heads + h) * 128 + kc * 2);
+                 v = bf2_to_f16_u32(b2);
+             }
+-            sQ[qr][kc] = v;
++            sQ[kc][qr] = v;
+         }
+         __syncthreads();
+
+-        float dot[2][4] = {};
++        float d[4][4] = {};
+         #pragma unroll 4
+         for (int k = 0; k < 64; ++k) {
+-            idx_v2f16 va0, va1, vb0, vb1, vb2, vb3;
+-            const uint32_t uq0 = sQ[2 * ty + 0][k];
+-            const uint32_t uq1 = sQ[2 * ty + 1][k];
+-            const uint32_t uk0 = sK[4 * tx + 0][k];
+-            const uint32_t uk1 = sK[4 * tx + 1][k];
+-            const uint32_t uk2 = sK[4 * tx + 2][k];
+-            const uint32_t uk3 = sK[4 * tx + 3][k];
+-            __builtin_memcpy(&va0, &uq0, 4);
+-            __builtin_memcpy(&va1, &uq1, 4);
+-            __builtin_memcpy(&vb0, &uk0, 4);
+-            __builtin_memcpy(&vb1, &uk1, 4);
+-            __builtin_memcpy(&vb2, &uk2, 4);
+-            __builtin_memcpy(&vb3, &uk3, 4);
+-            dot[0][0] = __builtin_amdgcn_fdot2(va0, vb0, dot[0][0], false);
+-            dot[0][1] = __builtin_amdgcn_fdot2(va0, vb1, dot[0][1], false);
+-            dot[0][2] = __builtin_amdgcn_fdot2(va0, vb2, dot[0][2], false);
+-            dot[0][3] = __builtin_amdgcn_fdot2(va0, vb3, dot[0][3], false);
+-            dot[1][0] = __builtin_amdgcn_fdot2(va1, vb0, dot[1][0], false);
+-            dot[1][1] = __builtin_amdgcn_fdot2(va1, vb1, dot[1][1], false);
+-            dot[1][2] = __builtin_amdgcn_fdot2(va1, vb2, dot[1][2], false);
+-            dot[1][3] = __builtin_amdgcn_fdot2(va1, vb3, dot[1][3], false);
++            const uint4 qv = *reinterpret_cast<const uint4*>(&sQ[k][tq * 4]);
++            const uint4 kv = *reinterpret_cast<const uint4*>(&sK[k][tk * 4]);
++            const idx_v2f16* qp = reinterpret_cast<const idx_v2f16*>(&qv);
++            const idx_v2f16* kp = reinterpret_cast<const idx_v2f16*>(&kv);
++            #pragma unroll
++            for (int i = 0; i < 4; ++i)
++                #pragma unroll
++                for (int j = 0; j < 4; ++j)
++                    d[i][j] = __builtin_amdgcn_fdot2(qp[i], kp[j], d[i][j], false);
+         }
+-        const float w0 = sW[2 * ty + 0][h];
+-        const float w1 = sW[2 * ty + 1][h];
+         #pragma unroll
+-        for (int j = 0; j < 4; ++j) {
+-            namespace si = ::strata::primitives::sparse_indexer;
+-            tot[0][j] = si::f32_fma(w0, si::relu(dot[0][j]), tot[0][j]);
+-            tot[1][j] = si::f32_fma(w1, si::relu(dot[1][j]), tot[1][j]);
++        for (int i = 0; i < 4; ++i) {
++            const int qr = tq * 4 + i;
++            const float wi = (qr < tc) ? sW[qr][h] : 0.0f;
++            #pragma unroll
++            for (int j = 0; j < 4; ++j) {
++                namespace si = ::strata::primitives::sparse_indexer;
++                tot[i][j] = si::f32_fma(wi, si::relu(d[i][j]), tot[i][j]);
++            }
+         }
+         if (h + 1 < idx_heads) __syncthreads();
+     }
+
+     #pragma unroll
+-    for (int i = 0; i < 2; ++i) {
+-        const int qr = 2 * ty + i;
++    for (int i = 0; i < 4; ++i) {
++        const int qr = tq * 4 + i;
+         if (qr < tc) {
+             const int lim = pos_start + t0 + qr;
+             #pragma unroll
+             for (int j = 0; j < 4; ++j) {
+-                const int col = j0 + 4 * tx + j;
++                const int col = j0 + 4 * tk + j;
+                 if (col <= lim) scores[(size_t)(t0 + qr) * score_stride + col] = tot[i][j];
+             }
+         }
+@@ -810,6 +798,7 @@
+     (void)pos_start; (void)T; (void)score_stride; (void)idx_heads; (void)w_scale;
+ #endif
+ }
++
+ #endif  // STRATA_USE_HIP
+
+ static bool launch_dsa_indexer_scores_fast_impl(const __nv_bfloat16* q_idx, const __nv_bfloat16* w_idx,
+@@ -835,7 +824,7 @@
+         const int max_kv = pos_start + T;
+         const float w_scale = 1.0f / sqrtf((float)(idx_dim * idx_heads));
+         dim3 grid((max_kv + 63) / 64, (T + 31) / 32);
+-        k_dsa_indexer_scores_fdot2_hip<<<grid, 256, 0, st>>>(q_idx, w_idx, idx_k_cache, scores, pos_start, T, max_kv, idx_heads, w_scale);
++        k_dsa_indexer_scores_fdot2_hip<<<grid, 128, 0, st>>>(q_idx, w_idx, idx_k_cache, scores, pos_start, T, max_kv, idx_heads, w_scale);
+         return true;
+     }
+ #endif
