@@ -68,8 +68,8 @@
       "hash": "sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ=="
     },
     "ajv": {
-      "version": "8.20.0",
-      "hash": "sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==",
+      "version": "8.21.0",
+      "hash": "sha512-Eyl0v5TPG03C86vR1zCZ0FWzVkgnLBKhjRcw9UgatB4nKgQtjdyJkfz2ZZtELcr8Mi/8hYgaHs8dDN5vRkwgTA==",
       "dependencies": [
         "fast-deep-equal",
         "fast-uri",
@@ -108,6 +108,10 @@
     "async-function": {
       "version": "1.0.0",
       "hash": "sha512-hsU18Ae8CDTR6Kgu9DYf0EbCr/a5iGL0rytQDobUcdpYOKokk8LEjVphnXkDkgpi0wYVsqrXuP0bZxJaTqdgoA=="
+    },
+    "async-generator-function": {
+      "version": "1.0.0",
+      "hash": "sha512-+NAXNqgCrB95ya4Sr66i1CL2hqLVckAk7xwRYWdcm39/ELQ6YNn1aw5r0bdQtqNZgQpEWzc5yc/igXc7aL5SLA=="
     },
     "available-typed-arrays": {
       "version": "1.0.7",
@@ -461,8 +465,8 @@
       ]
     },
     "eventsource-parser": {
-      "version": "3.1.1",
-      "hash": "sha512-EKN1vKAMcZ8MlYMpaNuxN6R9yakzH6uajHcHVTqWJzvu5pWw9DyhbP35HH8MVBQ+dZjAfDxk+A8NiR9KWaXiyQ=="
+      "version": "3.1.2",
+      "hash": "sha512-/5t4SYyW9BKNYLq0xUpyZlEILwcKHo60oz4fQWIUuLiWuP1rCOfEj+yKX2Yby2dgwFW+Uz3mGPN+VUKIXq+FYA=="
     },
     "express": {
       "version": "5.3.0",
@@ -507,8 +511,8 @@
       ]
     },
     "fast-deep-equal": {
-      "version": "3.1.3",
-      "hash": "sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q=="
+      "version": "3.1.5",
+      "hash": "sha512-FtbypQDYF6ec2oKHa0VSv9i/6OLyorn5YhL0q72e4VVu8Inec6UaCbRBhvEVluXXr6JO3Y/612ajh9VnS1N2wQ=="
     },
     "fast-uri": {
       "version": "3.1.9",
@@ -569,14 +573,17 @@
       "hash": "sha512-SFdFmIJi+ybC0vjlHN0ZGVGHc3lgE0DxPAT0djjVg+kjOnSqclqmj0KQ7ykTOLP6YxoqOvuAODGdcHJn+43q3g=="
     },
     "get-intrinsic": {
-      "version": "1.3.0",
-      "hash": "sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==",
+      "version": "1.3.2",
+      "hash": "sha512-o5Gl5nl0wVPUgfrwuy7ALBD75jqN3BmAYUmd0+nn5OiRaJByHKuJJBh2VTqny43STuxj3UPsjXnXPzBklwpLYQ==",
       "dependencies": [
+        "async-function",
+        "async-generator-function",
         "call-bind-apply-helpers",
         "es-define-property",
         "es-errors",
         "es-object-atoms",
         "function-bind",
+        "generator-function",
         "get-proto",
         "gopd",
         "has-symbols",
@@ -679,8 +686,8 @@
       ]
     },
     "iconv-lite": {
-      "version": "0.7.3",
-      "hash": "sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==",
+      "version": "0.7.4",
+      "hash": "sha512-JIWRI772uq3lLY2dGXobofJrNapseScFiTWtnDpC4PP+QnoFjP6AFx0xgTofV5NWnK8U3ZxapTj7HV6jOumurA==",
       "dependencies": [
         "safer-buffer"
       ]
@@ -884,16 +891,16 @@
       "hash": "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ=="
     },
     "jose": {
-      "version": "6.3.1",
-      "hash": "sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg=="
+      "version": "6.3.2",
+      "hash": "sha512-UvVSGOCrmuoy7cJSOD4tct89DSWIWemLHtw0A0JvnintS4Kt8WFfefj6zi6LAOMFZiavWQBrPhQRRMCqLIqzTQ=="
     },
     "jsbi": {
       "version": "4.3.2",
       "hash": "sha512-9fqMSQbhJykSeii05nxKl4m6Eqn2P6rOlYiS+C5Dr/HPIU/7yZxu5qzbs40tgaFORiw2Amd0mirjxatXYMkIew=="
     },
     "json-schema-traverse": {
-      "version": "1.0.0",
-      "hash": "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug=="
+      "version": "1.1.0",
+      "hash": "sha512-//F+WGC8uFp9ueYWUKQhHohF6O7Gud7No1BI/o8OsZ/i/m3AshiQbfgyz3tsTrdpATdM9o8/ngzoK2OmGRGeWw=="
     },
     "json-schema-typed": {
       "version": "8.0.2",
@@ -1026,8 +1033,8 @@
       "hash": "sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA=="
     },
     "pi-context-view": {
-      "version": "0.10.0",
-      "hash": "sha512-Sbp4k0IaA9uhEB5VoLYXbg6ExpKaEadMM/9dXDnDmsyYu81FIH1gjCQQCWmy1VrWMPkb29JveO9BlUiQsEn3ng=="
+      "version": "0.11.1",
+      "hash": "sha512-YGqbNx/1aX9aFPEWkQ0o8Urx1ZeZjO9c+L+idDN4kpPidQV4bCADTKgsjI2Nv2lTPD6iXu2STgweZ4SilOy4Rw=="
     },
     "pi-image-view": {
       "version": "0.5.0",
