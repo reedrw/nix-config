@@ -29,9 +29,8 @@
 #                         from the shared RadixArk checkpoint download; the service
 #                         names it with --draft-model when drafting = "dflash2")
 #
-# The nemochonk family's files are the model itself (the fork's .strata packs
-# and the model's tokenizer sources); its only derived step is the serve
-# tokenizer, converted from those sources.
+# The nemochonk family's files are the model itself and its tokenizer sources.
+# GGUF variants can declare sidecars extracted from a source pack.
 
 manifest="${STRATA_MODEL_MANIFEST:?STRATA_MODEL_MANIFEST is not set}"
 target="${STRATA_MODEL_TARGET:-/var/lib/strata}"
@@ -50,6 +49,24 @@ ok_sha() {
 }
 
 ok_file() { [ -f "$1" ]; }
+
+extract_range() { # source destination offset size sha256
+  local src="$1" dest="$2" offset="$3" size="$4" sha="$5"
+  if ok_file "$dest" && ok_size "$dest" "$size" && ok_sha "$dest" "$sha"; then
+    log "$(basename "$dest"): already present"
+    return 0
+  fi
+  mkdir -p "$(dirname "$dest")"
+  dd if="$src" of="$dest" bs=1 skip="$offset" count="$size" 2>/dev/null \
+    || die "$(basename "$dest"): extraction failed"
+  if ! ok_size "$dest" "$size"; then
+    die "$(basename "$dest"): extracted size mismatch"
+  fi
+  if ! ok_sha "$dest" "$sha"; then
+    die "$(basename "$dest"): extracted checksum mismatch"
+  fi
+  log "$(basename "$dest"): extracted and verified"
+}
 
 # --- downloads ---------------------------------------------------------------
 
@@ -103,6 +120,21 @@ done
 
 if [ "$family" != "qwen4" ]; then
   log "family $family: the files are the model, nothing to derive"
+  source_pack="$(jq -r '.model.sourcePack // ""' "$manifest")"
+  if [ -n "$source_pack" ]; then
+    mdir_rel="$(jq -r '.model.dir' "$manifest")"
+    prior_rel="$(jq -r '.model.priorFile' "$manifest")"
+    prior_offset="$(jq -r '.model.priorOffset' "$manifest")"
+    prior_size="$(jq -r '.model.priorSize' "$manifest")"
+    prior_sha="$(jq -r '.model.priorSha256' "$manifest")"
+    draft_rel="$(jq -r '.model.draftIdsFile' "$manifest")"
+    draft_offset="$(jq -r '.model.draftOffset' "$manifest")"
+    draft_size="$(jq -r '.model.draftSize' "$manifest")"
+    draft_sha="$(jq -r '.model.draftSha256' "$manifest")"
+    extract_range "$target/$source_pack" "$target/$mdir_rel/$prior_rel" "$prior_offset" "$prior_size" "$prior_sha"
+    extract_range "$target/$source_pack" "$target/$mdir_rel/$draft_rel" "$draft_offset" "$draft_size" "$draft_sha"
+  fi
+
   # The tokenizer serve reads is derived from the model's tokenizer sources
   # beside the pack. The converter refuses to write into a directory that holds
   # the Hugging Face tokenizer.json, so the sources and the output are two

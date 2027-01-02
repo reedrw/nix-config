@@ -11,7 +11,7 @@
 # The variants are keyed by the model name the API reports
 # ({option}`custom.strata.modelName`): the two Qwen4-35B-A3B ones below, and the
 # fork's NemoChonk-Nano 95B-A7B (`nemochonk-nano-95b-a7b-ultra`, family
-# "nemochonk" — its own engine, .strata packs and env, no derived steps).
+# "nemochonk" — its own engine, .strata packs or GSQ-RCO GGUFs).
 #
 #   - qwen4-35b-a3b-ud-q4_k_xl: unsloth/Qwen4-35B-A3B-GGUF's UD-Q4_K_XL of the
 #     base model; revision e1bd2361 (main at pin time). The dynamic
@@ -192,8 +192,7 @@ in {
   # (serve converts it to the directory it reads; tekken.json is the documented
   # fallback source). The family's knobs go in as the variant's `env` (the
   # launcher's own defaults from the fork's serve profile); the module merges
-  # them under the host's environment. No derived steps: the packs are the
-  # model, the fetch only downloads.
+  # them under the host's environment. GGUF variants may declare derived sidecars.
   nemochonk-nano-95b-a7b-ultra = {
     family = "nemochonk";
 
@@ -212,7 +211,7 @@ in {
         max = "max";
       };
       # The trained maximum is 1048576 (nemochonk-1m); hosts may cap it lower.
-      maxContext = 524288;
+      maxContext = 1048567;
       dir = "models/nemochonk";
       packFile = "NemoChonk-Nano-95B-A7B-Ultra.strata";
       dmtp5File = "NemoChonk-Nano-95B-A7B-DMTP5.strata";
@@ -247,6 +246,129 @@ in {
     };
 
     files = [
+      {
+        id = "ultraPack";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "NemoChonk-Nano-95B-A7B-Ultra.strata";
+        sha256 = "ee07f145f15acf958082bae3028c328d13b88d1acc2140597dc1cffc2c84eb1c";
+        size = 50699124736;
+        dest = "models/nemochonk/NemoChonk-Nano-95B-A7B-Ultra.strata";
+      }
+      {
+        id = "dmtp5";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "NemoChonk-Nano-95B-A7B-DMTP5.strata";
+        sha256 = "af6e03223b72cf7533fee38bd378751f35c94bb081b6051ea75d68ab227aa86a";
+        size = 1075544064;
+        dest = "models/nemochonk/NemoChonk-Nano-95B-A7B-DMTP5.strata";
+      }
+      {
+        id = "vision";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "NemoChonk-Nano-95B-A7B-Vision.strata";
+        sha256 = "61441ddcea8bba6e78495407f3e85ce6b2d04b9c15a16012b664d32c4b7259bf";
+        size = 1742110720;
+        dest = "models/nemochonk/NemoChonk-Nano-95B-A7B-Vision.strata";
+      }
+      {
+        id = "tokenizerJson";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "tokenizer/tokenizer.json";
+        sha256 = "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3";
+        size = 22176222;
+        dest = "models/nemochonk/tokenizer/tokenizer.json";
+      }
+      {
+        id = "chatTemplate";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "tokenizer/chat_template.jinja";
+        sha256 = "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093";
+        size = 3117;
+        dest = "models/nemochonk/tokenizer/chat_template.jinja";
+      }
+      {
+        id = "tekken";
+        repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
+        rev = "d0bfcb0caf0f74feb6537c84bc82a1efff98fb36";
+        path = "tokenizer/tekken.json";
+        sha256 = "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c";
+        size = 33528416;
+        dest = "models/nemochonk/tokenizer/tekken.json";
+      }
+    ];
+  };
+
+  # GSQ-RCO GGUF with an engine-side MXFP4 trunk conversion. The sidecars are
+  # extracted from the pinned Ultra pack by fetch-model.sh.
+  nemochonk-nano-95b-a7b-ultra-iq3xxs-mx-prior = {
+    family = "nemochonk";
+
+    model = {
+      name = "nemochonk-nano-95b-a7b-ultra";
+      displayName = "Mistral 5 Nano 95B A7B";
+      thinkingLevels = {
+        off = "off";
+        minimal = "minimal";
+        low = "low";
+        medium = "medium";
+        high = "high";
+        xhigh = "xhigh";
+        max = "max";
+      };
+      maxContext = 1048567;
+      dir = "models/nemochonk";
+      packFile = "iq3xxs/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.gguf";
+      dmtp5File = "NemoChonk-Nano-95B-A7B-DMTP5.strata";
+      visionFile = "NemoChonk-Nano-95B-A7B-Vision.strata";
+      tokenizerDir = "models/nemochonk/serve-tokenizer";
+      sourcePack = "models/nemochonk/NemoChonk-Nano-95B-A7B-Ultra.strata";
+      priorFile = "iq3xxs/ultra_prior_14336.f32";
+      priorOffset = 5318508544;
+      priorSize = 57344;
+      priorSha256 = "6119d42276ecd634779d4d6e7d79bb40d2ac9310a0098e5b9879f516eb07293d";
+      draftIdsFile = "iq3xxs/ultra_draft32k_ids.i32";
+      draftOffset = 5319081984;
+      draftSize = 131072;
+      draftSha256 = "41a61bf186dd958c44846d52f994d09742d3b1ba0dd5bf19c299b4e231717a13";
+    };
+
+    env = {
+      STRATA_NEMOCHONK_SPEC_MTP = "1";
+      STRATA_NEMOCHONK_SPEC_MTP_GATE = "0.0";
+      STRATA_NEMOCHONK_MTP_HOT_EXPERTS = "256";
+      STRATA_NEMOCHONK_MTP_ROUTER_MODE = "1";
+      STRATA_NEMOCHONK_MTP_DEPTH = "5";
+      STRATA_NEMOCHONK_DRAFT_CUTOFF = "0.20";
+      STRATA_NEMOCHONK_SPEC_CPU_MISS = "1";
+      STRATA_NEMOCHONK_CPU_INT8 = "0";
+      STRATA_NEMOCHONK_EXPERT_INT8_MODE = "2";
+      STRATA_NEMOCHONK_HIP_LDS_TOKEN_BATCH = "1";
+      STRATA_NEMOCHONK_HIP_LDS_ROWS_PER_WARP = "2";
+      STRATA_NEMOCHONK_HIP_DEDUP = "1";
+      STRATA_NEMOCHONK_CPU_MAX_PINNED = "6";
+      STRATA_NEMOCHONK_PROMO_BUDGET = "2";
+      STRATA_NEMOCHONK_ADMIT_MARGIN = "1.15";
+      STRATA_NEMOCHONK_KV_TYPE = "q8_0";
+      STRATA_NEMOCHONK_GGUF_TRUNK = "mx";
+      STRATA_NEMOCHONK_PRIOR_FILE = "/var/lib/strata/models/nemochonk/iq3xxs/ultra_prior_14336.f32";
+      STRATA_NEMOCHONK_DRAFT32K_IDS_FILE = "/var/lib/strata/models/nemochonk/iq3xxs/ultra_draft32k_ids.i32";
+    };
+
+    files = [
+      {
+        id = "gguf";
+        repo = "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF";
+        rev = "e91443894077fb5c48c426c242fe05e277bf9137";
+        path = "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.gguf";
+        sha256 = "2cf406d8e2e4d1ac09012c77a5e47a0933ff91d2a80b174dffa053b067285276";
+        size = 37009231456;
+        dest = "models/nemochonk/iq3xxs/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.gguf";
+      }
       {
         id = "ultraPack";
         repo = "strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata";
