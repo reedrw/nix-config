@@ -172,7 +172,13 @@ let
         "--vram-reserve-mib" "2048"
         "--cpu-experts" "12"
       ];
-      environment = hostEnv;
+      environment = hostEnv // {
+        STRATA_NEMOCHONK_HIP_LDS_ROWS_PER_WARP = "4";
+        STRATA_NEMOCHONK_OVERLAP = "1";
+        STRATA_NEMOCHONK_SH_EARLY = "1";
+        STRATA_NEMOCHONK_PF_CPU = "8";
+        STRATA_NEMOCHONK_RDNA2_W8P = "128";
+      };
       vision = {
         enable = true;
       };
