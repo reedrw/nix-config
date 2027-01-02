@@ -3,11 +3,11 @@
     "mpv-scripts": {
       "flake": false,
       "locked": {
-        "lastModified": 1751140506,
-        "narHash": "sha256-KE2NKp6ZlRQgXXUtFDuDAR+b3CB68l/Ig8dmu+ffeFk=",
+        "lastModified": 1798282795,
+        "narHash": "sha256-rhWgnDcEb+PUG30qzz+SUUIAoz+5XpxbiSZ8akg4smc=",
         "owner": "ObserverOfTime",
         "repo": "mpv-scripts",
-        "rev": "da0ac047b73727ef712d30a661f5aedd4f8c55a2",
+        "rev": "5d96e2aa7e6a8946502fd1e6d32823804a8aa8cf",
         "type": "github"
       },
       "original": {
